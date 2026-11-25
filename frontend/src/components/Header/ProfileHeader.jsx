@@ -9,12 +9,9 @@ import {
   MapPin,
   ArrowRight,
   Download,
-  Users,
-  Github,
-  Linkedin,
-  Facebook,
-  Instagram
+  Users
 } from 'lucide-react';
+import { TECH_STACK } from '../Icons/TechIcons';
 
 export default function ProfileHeader({
   onScheduleMeeting,
@@ -120,46 +117,22 @@ export default function ProfileHeader({
 
           <hr className="hero-subtle-divider" />
 
-          {/* Follow Me Social Row */}
-          <div className="hero-follow-row">
-            <span className="hero-follow-label">Follow me:</span>
-            <div className="hero-social-icons">
-              <a
-                href="https://github.com/myrson2"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="hero-social-icon"
-                aria-label="GitHub"
-              >
-                <Github size={17} />
-              </a>
-              <a
-                href="https://linkedin.com"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="hero-social-icon"
-                aria-label="LinkedIn"
-              >
-                <Linkedin size={17} />
-              </a>
-              <a
-                href="https://facebook.com"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="hero-social-icon"
-                aria-label="Facebook"
-              >
-                <Facebook size={17} />
-              </a>
-              <a
-                href="https://instagram.com"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="hero-social-icon"
-                aria-label="Instagram"
-              >
-                <Instagram size={17} />
-              </a>
+          {/* Tech Stack Row */}
+          <div className="hero-tech-row" aria-label="Tech Stack">
+            <span className="hero-tech-label">Tech Stack:</span>
+            <div className="hero-tech-icons">
+              {TECH_STACK.map((tech) => (
+                <div
+                  key={tech.name}
+                  className="hero-tech-badge"
+                  title={tech.name}
+                  aria-label={tech.name}
+                >
+                  <span className="hero-tech-icon" style={{ color: tech.color }}>
+                    {tech.render(21)}
+                  </span>
+                </div>
+              ))}
             </div>
           </div>
         </div>

@@ -1,5 +1,32 @@
 const API_BASE = '/api';
+const OVERVIEW_CACHE_KEY = 'portfolio_overview_cache';
 const PROJECTS_CACHE_KEY = 'portfolio_projects_cache';
+
+function getLocalOverviewCache(username) {
+  try {
+    const raw = typeof window !== 'undefined' ? window.localStorage?.getItem(OVERVIEW_CACHE_KEY) : null;
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return null;
+    if (username && parsed.username && parsed.username.toLowerCase() !== username.toLowerCase()) {
+      return null;
+    }
+    return parsed;
+  } catch (e) {
+    console.warn('Failed to read overview from localStorage', e);
+    return null;
+  }
+}
+
+function setLocalOverviewCache(data) {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage && data && typeof data === 'object') {
+      window.localStorage.setItem(OVERVIEW_CACHE_KEY, JSON.stringify(data));
+    }
+  } catch (e) {
+    console.warn('Failed to write overview to localStorage', e);
+  }
+}
 
 export async function fetchGitHubOverview(username = 'myrson2') {
   try {
@@ -7,12 +34,25 @@ export async function fetchGitHubOverview(username = 'myrson2') {
     if (!res.ok) {
       throw new Error(`Failed to fetch overview: ${res.status}`);
     }
-    return await res.json();
+    const data = await res.json();
+    if (!data.is_mock) {
+      setLocalOverviewCache(data);
+      return data;
+    }
+    const cached = getLocalOverviewCache(username);
+    if (cached) {
+      return { ...cached, is_mock: true };
+    }
+    return data;
   } catch (err) {
     console.warn('Backend proxy unavailable, using client fallback for overview', err);
+    const cached = getLocalOverviewCache(username);
+    if (cached) {
+      return { ...cached, is_mock: true };
+    }
     return {
       username,
-      total_repos: 49,
+      total_repos: 40,
       total_commits: 370,
       status: 'Online',
       is_mock: true,

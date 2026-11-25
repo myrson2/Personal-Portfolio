@@ -43,10 +43,20 @@ describe('ProfileHeader Component', () => {
     expect(handleCommunity).toHaveBeenCalledTimes(1);
   });
 
-  it('renders Tech Stack row with all 11 technology badges and no Follow me row', () => {
+  it('renders Tech Stack row with Snake Head and all 11 technology badges without food item', () => {
     render(<ProfileHeader onScheduleMeeting={() => {}} onDownloadCV={() => {}} onJoinCommunity={() => {}} />);
     expect(screen.getByText('Tech Stack:')).toBeInTheDocument();
     expect(screen.queryByText(/Follow me/i)).not.toBeInTheDocument();
+
+    const snakeHead = screen.getByLabelText('Snake Head');
+    const htmlBadge = screen.getByLabelText('HTML');
+
+    expect(snakeHead).toBeInTheDocument();
+    expect(htmlBadge).toBeInTheDocument();
+    expect(screen.queryByLabelText('Snake Food')).not.toBeInTheDocument();
+
+    // Verify Snake Head is rendered before HTML in DOM order
+    expect(snakeHead.compareDocumentPosition(htmlBadge) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 
     const expectedTechs = [
       'HTML', 'CSS', 'JavaScript', 'TypeScript', 'Java',

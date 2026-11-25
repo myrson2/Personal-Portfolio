@@ -11,7 +11,7 @@ import {
   Download,
   Users
 } from 'lucide-react';
-import { TECH_STACK } from '../Icons/TechIcons';
+import SnakeTechTrack from './SnakeTechTrack';
 
 export default function ProfileHeader({
   onScheduleMeeting,
@@ -117,23 +117,10 @@ export default function ProfileHeader({
 
           <hr className="hero-subtle-divider" />
 
-          {/* Tech Stack Row */}
+          {/* Tech Stack Snake Game Row */}
           <div className="hero-tech-row" aria-label="Tech Stack">
             <span className="hero-tech-label">Tech Stack:</span>
-            <div className="hero-tech-icons">
-              {TECH_STACK.map((tech) => (
-                <div
-                  key={tech.name}
-                  className="hero-tech-badge"
-                  title={tech.name}
-                  aria-label={tech.name}
-                >
-                  <span className="hero-tech-icon" style={{ color: tech.color }}>
-                    {tech.render(21)}
-                  </span>
-                </div>
-              ))}
-            </div>
+            <SnakeTechTrack />
           </div>
         </div>
 

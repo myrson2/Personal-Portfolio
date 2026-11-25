@@ -29,7 +29,7 @@
  │    ├── [Section: About]
  │    │    ├── [BioNarrative]
  │    │    ├── [InlineSocialLinks] (github / linkedin / facebook / instagram)
- │    │    └── [ProofOfWorkBar] (10 Tech Stacks | 40 Repos | 10x Hackathons | 5k+ Commits)
+ │    │    └── [ProofOfWorkBar] (Repositories | Commits — 2-panel live GitHub telemetry)
  │    ├── [Section: Projects]
  │    │    ├── [FeaturedHeroGrid] (2 large visual cards)
  │    │    ├── [CompactProjectList] (table rows with hairline dividers)

@@ -54,7 +54,7 @@ When starting any task in this repository, always read the specifications in the
 - Framework: React 18+ with Vite and Bootstrap 5.3 + custom CSS.
 - Keep components modular, single-responsibility, and well-typed:
   - `ProfileHeader`: Banner, overlapping avatar, metadata badges, 3 CTAs (`Schedule meeting`, `Download CV`, `Join Community`).
-  - `AboutSection`: Bio copy, inline socials (`github / linkedin / facebook / instagram`), 4-column proof-of-work stat bar.
+  - `AboutSection`: Bio copy, inline socials (`github / linkedin / facebook / instagram`), 2-panel proof-of-work stat bar (`Repositories` and `Commits`).
   - `ProjectsSection`: 2 visual hero preview cards + 3 compact tabular row items + `All Projects ->` link.
   - `CertificationsSection`: Slideshow carousel with step controls + `Certifications ->` link.
   - `GitHubCalendarSection`: Activity contribution heat map rendered below certifications.

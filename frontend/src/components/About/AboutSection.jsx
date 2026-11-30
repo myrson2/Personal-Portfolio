@@ -1,13 +1,15 @@
 import React from 'react';
 
-export default function AboutSection({ overviewData }) {
-  const reposCount = overviewData?.total_repos ?? 49;
-  const commitsCount = overviewData?.total_commits != null
-    ? (overviewData.total_commits >= 1000
-      ? `${Math.floor(overviewData.total_commits / 1000)}k+`
-      : `${overviewData.total_commits}`)
-    : '5k+';
+export function formatStatCount(value) {
+  if (value == null || Number.isNaN(Number(value))) return '—';
+  const num = Number(value);
+  if (num >= 10000) {
+    return `${Math.floor(num / 1000)}k+`;
+  }
+  return num.toLocaleString('en-US');
+}
 
+export default function AboutSection({ overviewData }) {
   return (
     <section className="editorial-section" id="about">
       <div className="editorial-label">About</div>
@@ -32,22 +34,14 @@ export default function AboutSection({ overviewData }) {
           <a href="https://instagram.com" target="_blank" rel="noopener noreferrer">instagram</a>
         </div>
 
-        {/* 4-Column Proof of Work Stat Bar */}
+        {/* 2-Panel Proof of Work Stat Bar */}
         <div className="stat-bar border-top pt-3 mt-1">
           <div className="stat-item">
-            <div className="stat-counter">10</div>
-            <div className="stat-label">Tech Stacks</div>
-          </div>
-          <div className="stat-item">
-            <div className="stat-counter">{reposCount}</div>
+            <div className="stat-counter">{formatStatCount(overviewData?.total_repos)}</div>
             <div className="stat-label">Repositories</div>
           </div>
           <div className="stat-item">
-            <div className="stat-counter">10x</div>
-            <div className="stat-label">Hackathons</div>
-          </div>
-          <div className="stat-item">
-            <div className="stat-counter">{commitsCount}</div>
+            <div className="stat-counter">{formatStatCount(overviewData?.total_commits)}</div>
             <div className="stat-label">Commits</div>
           </div>
         </div>
@@ -61,4 +55,3 @@ export default function AboutSection({ overviewData }) {
     </section>
   );
 }
-

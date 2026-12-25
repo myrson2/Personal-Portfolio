@@ -3,9 +3,11 @@ import json
 import logging
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from pathlib import Path
-from typing import Callable, Optional
+from typing import Optional
 
+import httpx
+
+from app.core.config import settings
 from app.core.cache import get_cached, set_cached
 from app.core.config import settings
 from app.core.github_transport import GitHubTransport
@@ -19,44 +21,7 @@ from app.models.github import (
 logger = logging.getLogger(__name__)
 
 FIXTURES_DIR = Path(__file__).resolve().parent.parent / "fixtures"
-DEFAULT_TOTAL_REPOS = 49
-COMMIT_FETCH_CONCURRENCY = 5
-MAX_REFRESH_LOCKS = 32
-MAX_REMEMBERED_USERS = 32
-
-CALENDAR_QUERY = """
-query($login: String!) {
-  user(login: $login) {
-    contributionsCollection {
-      contributionCalendar {
-        totalContributions
-        weeks {
-          contributionDays {
-            date
-            contributionCount
-            contributionLevel
-          }
-        }
-      }
-    }
-  }
-}
-"""
-
-CONTRIBUTION_LEVELS = {
-    "NONE": 0,
-    "FIRST_QUARTILE": 1,
-    "SECOND_QUARTILE": 2,
-    "THIRD_QUARTILE": 3,
-    "FOURTH_QUARTILE": 4,
-}
-
-
-@dataclass(frozen=True)
-class OverviewState:
-    response: GitHubOverviewResponse
-    commits_live: bool
-    repos_from_fixture: bool = False
+GITHUB_API = "https://api.github.com"
 
 
 def _load_fallback_overview(username: str) -> GitHubOverviewResponse:
@@ -68,11 +33,6 @@ def _load_fallback_overview(username: str) -> GitHubOverviewResponse:
     return GitHubOverviewResponse(**data)
 
 
-def _fallback_total_commits() -> int:
-    with open(FIXTURES_DIR / "github_overview_fallback.json", "r", encoding="utf-8") as f:
-        return int(json.load(f).get("total_commits", 0))
-
-
 def _load_fallback_calendar(username: str) -> GitHubCalendarResponse:
     with open(FIXTURES_DIR / "github_calendar_fallback.json", "r", encoding="utf-8") as f:
         data = json.load(f)
@@ -82,186 +42,119 @@ def _load_fallback_calendar(username: str) -> GitHubCalendarResponse:
     return GitHubCalendarResponse(**data)
 
 
+def _headers() -> dict:
+    headers = {
+        "Accept": "application/vnd.github.v3+json",
+        "User-Agent": "Personal-Portfolio-Proxy",
+    }
+    if settings.GITHUB_TOKEN:
+        headers["Authorization"] = f"Bearer {settings.GITHUB_TOKEN}"
+    return headers
+
+
+async def _fetch_user(client: httpx.AsyncClient, username: str, headers: dict) -> Optional[dict]:
+    """Fetch public user profile information via REST."""
+    res = await client.get(f"{GITHUB_API}/users/{username}", headers=headers)
+    if res.status_code != 200:
+        logger.warning("GitHub user fetch %s -> %s", username, res.status_code)
+        return None
+    data = res.json()
+    if not isinstance(data, dict):
+        return None
+    return data
+
+
+async def _fetch_annual_commits(client: httpx.AsyncClient, username: str, headers: dict) -> Optional[int]:
+    """Fetch rolling 365-day commit contributions authored by the user via GraphQL."""
+    query = """
+    query($login: String!) {
+      user(login: $login) {
+        contributionsCollection {
+          totalCommitContributions
+        }
+      }
+    }
+    """
+    res = await client.post(
+        f"{GITHUB_API}/graphql",
+        json={"query": query, "variables": {"login": username}},
+        headers=headers,
+    )
+    if res.status_code != 200:
+        logger.warning("GraphQL annual commits fetch %s -> %s", username, res.status_code)
+        return None
+    body = res.json()
+    if not isinstance(body, dict) or body.get("errors"):
+        logger.warning("GraphQL annual commits returned errors or non-dict for %s", username)
+        return None
+    try:
+        count = (
+            body.get("data", {})
+            .get("user", {})
+            .get("contributionsCollection", {})
+            .get("totalCommitContributions")
+        )
+        if isinstance(count, int) and not isinstance(count, bool):
+            return count
+        return None
+    except Exception:
+        logger.exception("Error extracting totalCommitContributions for %s", username)
+        return None
+
+
 class GitHubService:
-    def __init__(self, transport_factory: Callable[[], GitHubTransport] = GitHubTransport):
-        self._transport_factory = transport_factory
-        self._refresh_locks: dict[str, asyncio.Lock] = {}
-        self._last_good_overview: dict[str, GitHubOverviewResponse] = {}
-        self._last_good_calendar: dict[str, GitHubCalendarResponse] = {}
-
     @staticmethod
-    def _remember(store: dict, username: str, response) -> None:
-        store.pop(username, None)
-        store[username] = response
-        while len(store) > MAX_REMEMBERED_USERS:
-            store.pop(next(iter(store)))
-
-    @staticmethod
-    def _sample_response(store: dict, username: str, fallback_loader):
-        last_good = store.get(username)
-        if last_good is not None:
-            return last_good.model_copy(
-                update={
-                    "is_mock": True,
-                    "cached_at": datetime.now(timezone.utc).isoformat(),
-                }
-            )
-        return fallback_loader(username)
-
-    def _sample_overview(self, username: str) -> GitHubOverviewResponse:
-        return self._sample_response(
-            self._last_good_overview, username, _load_fallback_overview
-        )
-
-    def _sample_calendar(self, username: str) -> GitHubCalendarResponse:
-        return self._sample_response(
-            self._last_good_calendar, username, _load_fallback_calendar
-        )
-
-    def _lock_for(self, username: str) -> asyncio.Lock:
-        lock = self._refresh_locks.setdefault(username, asyncio.Lock())
-        if len(self._refresh_locks) > MAX_REFRESH_LOCKS:
-            for key, candidate in list(self._refresh_locks.items()):
-                if key != username and not candidate.locked():
-                    del self._refresh_locks[key]
-        return lock
-
-    async def compute_total_commits(self, transport: GitHubTransport, username: str) -> Optional[int]:
-        repos = await transport.get_pages(
-            f"/users/{username}/repos", {"per_page": 100, "type": "owner"}, max_pages=10
-        )
-        if repos is None:
-            return None
-        if not repos:
-            user_res = await transport.get(f"/users/{username}")
-            return 0 if user_res.status_code == 200 else None
-
-        tracked = [repo["name"] for repo in repos if not repo.get("fork") and repo.get("name")]
-        semaphore = asyncio.Semaphore(COMMIT_FETCH_CONCURRENCY)
-
-        async def count(repo_name: str) -> Optional[int]:
-            async with semaphore:
-                pages = await transport.get_pages(
-                    f"/repos/{username}/{repo_name}/commits",
-                    {"per_page": 100},
-                    max_pages=50,
-                    empty_status=409,
-                )
-                return None if pages is None else len(pages)
-
-        counts = await asyncio.gather(*(count(name) for name in tracked))
-        if any(value is None for value in counts):
-            return None
-        return sum(counts)
-
-    async def refresh_commits(self, username: str) -> None:
-        if not settings.GITHUB_TOKEN:
-            return
-        lock = self._lock_for(username)
-        if lock.locked():
-            return
-        try:
-            async with lock:
-                try:
-                    async with self._transport_factory() as transport:
-                        total = await self.compute_total_commits(transport, username)
-                    if total is None:
-                        return
-                    overview_key = f"overview_{username}"
-                    state = get_cached(overview_key)
-                    if isinstance(state, OverviewState):
-                        still_sample = state.repos_from_fixture
-                        updated = state.response.model_copy(
-                            update={
-                                "total_commits": total,
-                                "is_mock": still_sample,
-                            }
-                        )
-                        set_cached(
-                            overview_key,
-                            OverviewState(updated, True, state.repos_from_fixture),
-                        )
-                        if not updated.is_mock:
-                            self._remember(
-                                self._last_good_overview, username, updated
-                            )
-                except Exception:
-                    logger.exception("Background commits refresh failed for %s", username)
-        finally:
-            self._refresh_locks.pop(username, None)
-
-    async def get_overview(
-        self, username: str, background_tasks=None
-    ) -> GitHubOverviewResponse:
+    async def get_overview(username: str) -> GitHubOverviewResponse:
         cache_key = f"overview_{username}"
-        state = get_cached(cache_key)
-        if isinstance(state, OverviewState):
-            if not state.commits_live and background_tasks is not None:
-                background_tasks.add_task(self.refresh_commits, username)
-            return state.response
+        cached = get_cached(cache_key)
+        if cached:
+            return cached
 
+        # If no token is configured, immediately return deterministic fallback
         if not settings.GITHUB_TOKEN:
             fallback = _load_fallback_overview(username)
             set_cached(cache_key, OverviewState(fallback, False, True))
             return fallback
 
         try:
-            async with self._transport_factory() as transport:
-                user_res = await transport.get(f"/users/{username}")
-                if user_res.status_code != 200 or not isinstance(user_res.data, dict):
-                    fallback = self._sample_overview(username)
-                    set_cached(cache_key, OverviewState(fallback, False, True))
-                    return fallback
-                user = user_res.data
-
-                owned_repo_count = None
-                if username.lower() == settings.GITHUB_USERNAME.lower():
-                    owned_repo_count = await transport.get_owned_repo_count()
-                public_repos = user.get("public_repos")
-                if owned_repo_count is not None:
-                    total_repos = owned_repo_count
-                    repos_from_fixture = False
-                elif isinstance(public_repos, int):
-                    total_repos = public_repos
-                    repos_from_fixture = False
-                else:
-                    total_repos = DEFAULT_TOTAL_REPOS
-                    repos_from_fixture = True
-
-                if background_tasks is not None:
-                    total_commits = _fallback_total_commits()
-                    live_commits = False
-                    background_tasks.add_task(self.refresh_commits, username)
-                else:
-                    live_total = await self.compute_total_commits(transport, username)
-                    if live_total is not None:
-                        total_commits = live_total
-                        live_commits = True
-                    else:
-                        total_commits = _fallback_total_commits()
-                        live_commits = False
-
-                response = GitHubOverviewResponse(
-                    username=user.get("login", username),
-                    name=user.get("name", "Jose Myrson O. Beros"),
-                    bio=user.get("bio", "Full-stack engineer building AI systems and scalable web applications."),
-                    avatar_url=user.get("avatar_url"),
-                    html_url=user.get("html_url"),
-                    total_repos=total_repos,
-                    total_commits=total_commits,
-                    followers=user.get("followers", 18),
-                    following=user.get("following", 24),
-                    status="Online",
-                    is_mock=not live_commits or repos_from_fixture,
-                    cached_at=datetime.now(timezone.utc).isoformat(),
+            async with httpx.AsyncClient(timeout=6.0) as client:
+                user, annual_commits = await asyncio.gather(
+                    _fetch_user(client, username, headers),
+                    _fetch_annual_commits(client, username, headers),
                 )
-                set_cached(
-                    cache_key,
-                    OverviewState(response, live_commits, repos_from_fixture),
+
+                if (
+                    user is not None
+                    and isinstance(user.get("public_repos"), int)
+                    and not isinstance(user.get("public_repos"), bool)
+                    and annual_commits is not None
+                ):
+                    response = GitHubOverviewResponse(
+                        username=user.get("login", username),
+                        name=user.get("name", "Jose Myrson O. Beros"),
+                        bio=user.get("bio", "Full-stack engineer building AI systems and scalable web applications."),
+                        avatar_url=user.get("avatar_url"),
+                        html_url=user.get("html_url"),
+                        total_repos=user["public_repos"],
+                        total_commits=annual_commits,
+                        followers=user.get("followers", 18),
+                        following=user.get("following", 24),
+                        status="Online",
+                        is_mock=False,
+                        cached_at=datetime.now(timezone.utc).isoformat(),
+                    )
+                    set_cached(cache_key, response)
+                    return response
+
+                logger.warning(
+                    "Overview partial failure for %s (user=%s, commits=%s), serving fallback",
+                    username,
+                    user is not None,
+                    annual_commits is not None,
                 )
-                if not response.is_mock:
-                    self._remember(self._last_good_overview, username, response)
-                return response
+                fallback = _load_fallback_overview(username)
+                set_cached(cache_key, fallback)
+                return fallback
         except Exception:
             logger.exception("Overview fetch failed for %s", username)
             fallback = self._sample_overview(username)

@@ -2,480 +2,175 @@ import asyncio
 
 import httpx
 import pytest
+import httpx
 
 from app.core.cache import clear_cache
 from app.core.config import settings
-from app.core.github_transport import GitHubTransport
-from app.services.github_service import GitHubService
-from tests.fakes import FakeClient, FakeResponse
-
-
-class RecordingBackgroundTasks:
-    def __init__(self):
-        self.tasks = []
-
-    def add_task(self, func, *args, **kwargs):
-        self.tasks.append((func, args, kwargs))
+from app.models.github import GitHubOverviewResponse
+from app.services import github_service
+from app.services.github_service import (
+    GitHubService,
+    _fetch_user,
+    _fetch_annual_commits,
+)
 
 
 @pytest.fixture(autouse=True)
-def configured(monkeypatch):
-    monkeypatch.setattr(settings, "GITHUB_TOKEN", "test-token")
-    monkeypatch.setattr(settings, "GITHUB_USERNAME", "myrson2")
+def clean_cache_fixture():
     clear_cache()
     yield
     clear_cache()
 
 
 @pytest.mark.asyncio
-async def test_overview_defers_commit_scan_and_flags_sample_telemetry():
-    def route(url, params):
-        if url.endswith("/users/myrson2"):
-            return FakeResponse(200, {"login": "myrson2", "public_repos": 40})
-        if url.endswith("/user/repos"):
-            return FakeResponse(
-                200,
-                [{"name": "private"}],
-                {"link": '<https://api.github.com/user/repos?per_page=1&page=49>; rel="last"'},
-            )
-        raise AssertionError(f"unexpected GET {url}")
+async def test_live_overview_fetches_public_repos_and_annual_commits(monkeypatch):
+    monkeypatch.setattr(settings, "GITHUB_TOKEN", "test-token")
+    monkeypatch.setattr(settings, "GITHUB_USERNAME", "myrson2")
 
-    client = FakeClient(get_route=route)
-    service = GitHubService(transport_factory=lambda: GitHubTransport(client=client))
-    tasks = RecordingBackgroundTasks()
+    async def fake_user(client, username, headers):
+        return {
+            "login": username,
+            "name": "Jose Myrson O. Beros",
+            "bio": "Software and AI Engineer",
+            "avatar_url": "https://avatars.githubusercontent.com/u/120286897",
+            "html_url": "https://github.com/myrson2",
+            "public_repos": 38,
+            "followers": 18,
+            "following": 24,
+        }
 
-    overview = await service.get_overview("myrson2", background_tasks=tasks)
+    async def fake_commits(client, username, headers):
+        return 612
 
-    assert overview.total_repos == 49
-    assert overview.total_commits == 370
-    assert overview.is_mock is True
-    assert len(tasks.tasks) == 1
-
-
-@pytest.mark.asyncio
-async def test_background_refresh_promotes_sample_telemetry_to_live():
-    def route(url, params):
-        if url.endswith("/users/myrson2"):
-            return FakeResponse(200, {"login": "myrson2", "public_repos": 40})
-        if url.endswith("/user/repos"):
-            return FakeResponse(
-                200, [{"name": "private"}],
-                {"link": '<https://api.github.com/user/repos?per_page=1&page=49>; rel="last"'},
-            )
-        if url.endswith("/users/myrson2/repos"):
-            return FakeResponse(200, [
-                {"name": "eMSME", "fork": False},
-                {"name": "Forked", "fork": True},
-                {"name": "ColorGame", "fork": False},
-            ])
-        if url.endswith("/repos/myrson2/eMSME/commits"):
-            return FakeResponse(200, [{}] * (100 if params.get("page", 1) == 1 else 3))
-        if url.endswith("/repos/myrson2/ColorGame/commits"):
-            return FakeResponse(200, [{}] * 5)
-        raise AssertionError(f"unexpected GET {url}")
-
-    client = FakeClient(get_route=route)
-    service = GitHubService(transport_factory=lambda: GitHubTransport(client=client))
-    tasks = RecordingBackgroundTasks()
-
-    first = await service.get_overview("myrson2", background_tasks=tasks)
-    assert first.is_mock is True
-
-    refresh = tasks.tasks[0][0]
-    await refresh(*tasks.tasks[0][1], **tasks.tasks[0][2])
-
-    second = await service.get_overview("myrson2", background_tasks=tasks)
-    assert second.total_commits == 108
-    assert second.is_mock is False
-    assert len(tasks.tasks) == 1
-    assert not any("Forked" in r["url"] for r in client.requests)
-    assert service._refresh_locks == {}
-
-
-@pytest.mark.asyncio
-async def test_overview_without_background_executor_computes_live_commits():
-    def route(url, params):
-        if url.endswith("/users/myrson2"):
-            return FakeResponse(200, {"login": "myrson2", "public_repos": 40})
-        if url.endswith("/user/repos"):
-            return FakeResponse(
-                200, [{"name": "private"}],
-                {"link": '<https://api.github.com/user/repos?per_page=1&page=49>; rel="last"'},
-            )
-        if url.endswith("/users/myrson2/repos"):
-            return FakeResponse(200, [
-                {"name": "eMSME", "fork": False},
-                {"name": "Forked", "fork": True},
-                {"name": "ColorGame", "fork": False},
-            ])
-        if url.endswith("/repos/myrson2/eMSME/commits"):
-            return FakeResponse(200, [{}] * 5)
-        if url.endswith("/repos/myrson2/ColorGame/commits"):
-            return FakeResponse(200, [{}] * 3)
-        raise AssertionError(f"unexpected GET {url}")
-
-    client = FakeClient(get_route=route)
-    service = GitHubService(transport_factory=lambda: GitHubTransport(client=client))
+    monkeypatch.setattr(github_service, "_fetch_user", fake_user)
+    monkeypatch.setattr(github_service, "_fetch_annual_commits", fake_commits)
 
     overview = await service.get_overview("myrson2")
 
-    assert overview.total_repos == 49
-    assert overview.total_commits == 8
+    assert overview.total_repos == 38
+    assert overview.total_commits == 612
+    assert overview.is_mock is False
+    assert overview.username == "myrson2"
+
+
+@pytest.mark.asyncio
+async def test_live_overview_warm_cache_skips_upstream(monkeypatch):
+    monkeypatch.setattr(settings, "GITHUB_TOKEN", "test-token")
+
+    async def fail_if_called(*args, **kwargs):
+        raise AssertionError("upstream must not be called when cache is warm")
+
+    monkeypatch.setattr(github_service, "_fetch_user", fail_if_called)
+    monkeypatch.setattr(github_service, "_fetch_annual_commits", fail_if_called)
+
+    cached_response = GitHubOverviewResponse(
+        username="myrson2",
+        total_repos=38,
+        total_commits=612,
+        is_mock=False,
+    )
+    set_cached("overview_myrson2", cached_response)
+
+    overview = await GitHubService.get_overview("myrson2")
+    assert overview.total_repos == 38
+    assert overview.total_commits == 612
     assert overview.is_mock is False
     assert not any("Forked" in r["url"] for r in client.requests)
 
 
 @pytest.mark.asyncio
-async def test_overview_falls_back_to_public_repos_when_owned_count_unavailable():
-    def route(url, params):
-        if url.endswith("/users/myrson2"):
-            return FakeResponse(200, {"login": "myrson2", "public_repos": 40})
-        if url.endswith("/user/repos"):
-            return FakeResponse(404, {"message": "Not Found"})
-        if url.endswith("/users/myrson2/repos"):
-            return FakeResponse(200, [])
-        raise AssertionError(f"unexpected GET {url}")
+async def test_overview_falls_back_when_graphql_fails(monkeypatch):
+    monkeypatch.setattr(settings, "GITHUB_TOKEN", "test-token")
 
-    client = FakeClient(get_route=route)
-    service = GitHubService(transport_factory=lambda: GitHubTransport(client=client))
+    async def fake_user(client, username, headers):
+        return {"login": username, "public_repos": 38}
 
-    overview = await service.get_overview("myrson2")
+    async def failing_commits(client, username, headers):
+        return None
 
+    monkeypatch.setattr(github_service, "_fetch_user", fake_user)
+    monkeypatch.setattr(github_service, "_fetch_annual_commits", failing_commits)
+
+    overview = await GitHubService.get_overview("myrson2")
     assert overview.total_repos == 40
-    assert overview.total_commits == 0
-    assert overview.is_mock is False
-
-
-@pytest.mark.asyncio
-async def test_overview_skips_owned_count_for_other_users():
-    def route(url, params):
-        if url.endswith("/user/repos"):
-            raise AssertionError("owned repo count is only valid for the configured owner")
-        if url.endswith("/users/someoneelse"):
-            return FakeResponse(200, {"login": "someoneelse", "public_repos": 3})
-        if url.endswith("/users/someoneelse/repos"):
-            return FakeResponse(200, [{"name": "small", "fork": False}])
-        if url.endswith("/repos/someoneelse/small/commits"):
-            return FakeResponse(200, [{}] * 12)
-        raise AssertionError(f"unexpected GET {url}")
-
-    client = FakeClient(get_route=route)
-    service = GitHubService(transport_factory=lambda: GitHubTransport(client=client))
-
-    overview = await service.get_overview("someoneelse")
-
-    assert overview.total_repos == 3
-    assert overview.total_commits == 12
-    assert overview.is_mock is False
-
-
-@pytest.mark.asyncio
-async def test_overview_serves_last_good_flagged_sample_when_upstream_fails():
-    def route(url, params):
-        if url.endswith("/users/myrson2"):
-            return FakeResponse(200, {"login": "myrson2", "name": "Jose", "public_repos": 40})
-        if url.endswith("/user/repos"):
-            return FakeResponse(
-                200, [{"name": "private"}],
-                {"link": '<https://api.github.com/user/repos?per_page=1&page=49>; rel="last"'},
-            )
-        if url.endswith("/users/myrson2/repos"):
-            return FakeResponse(200, [{"name": "ColorGame", "fork": False}])
-        if url.endswith("/repos/myrson2/ColorGame/commits"):
-            return FakeResponse(200, [{}] * 8)
-        raise AssertionError(f"unexpected GET {url}")
-
-    client = FakeClient(get_route=route)
-    service = GitHubService(transport_factory=lambda: GitHubTransport(client=client))
-
-    live = await service.get_overview("myrson2")
-    assert live.is_mock is False
-    assert live.total_commits == 8
-
-    clear_cache()
-    client.error = httpx.ConnectTimeout("upstream down")
-    degraded = await service.get_overview("myrson2")
-
-    assert degraded.is_mock is True
-    assert degraded.total_commits == 8
-    assert degraded.total_repos == 49
-    assert degraded.name == "Jose"
-
-
-@pytest.mark.asyncio
-async def test_overview_returns_sample_telemetry_on_rate_limit():
-    client = FakeClient(get_route=lambda url, params: FakeResponse(429, {"message": "rate limited"}))
-    service = GitHubService(transport_factory=lambda: GitHubTransport(client=client))
-
-    overview = await service.get_overview("myrson2")
-
-    assert overview.is_mock is True
     assert overview.total_commits == 370
-    assert overview.total_repos == 49
+    assert overview.is_mock is True
 
 
 @pytest.mark.asyncio
-async def test_overview_counts_empty_repo_as_zero_commits():
-    def route(url, params):
-        if url.endswith("/users/myrson2"):
-            return FakeResponse(200, {"login": "myrson2", "public_repos": 40})
-        if url.endswith("/user/repos"):
-            return FakeResponse(
-                200, [{"name": "private"}],
-                {"link": '<https://api.github.com/user/repos?per_page=1&page=49>; rel="last"'},
-            )
-        if url.endswith("/users/myrson2/repos"):
-            return FakeResponse(200, [
-                {"name": "Empty", "fork": False},
-                {"name": "ColorGame", "fork": False},
-            ])
-        if url.endswith("/repos/myrson2/Empty/commits"):
-            return FakeResponse(409, {"message": "Git Repository is empty"})
-        if url.endswith("/repos/myrson2/ColorGame/commits"):
-            return FakeResponse(200, [{}] * 4)
-        raise AssertionError(f"unexpected GET {url}")
+async def test_overview_falls_back_when_rest_user_fails(monkeypatch):
+    monkeypatch.setattr(settings, "GITHUB_TOKEN", "test-token")
 
-    client = FakeClient(get_route=route)
-    service = GitHubService(transport_factory=lambda: GitHubTransport(client=client))
+    async def failing_user(client, username, headers):
+        return None
 
-    overview = await service.get_overview("myrson2")
+    async def fake_commits(client, username, headers):
+        return 612
 
-    assert overview.total_commits == 4
-    assert overview.is_mock is False
+    monkeypatch.setattr(github_service, "_fetch_user", failing_user)
+    monkeypatch.setattr(github_service, "_fetch_annual_commits", fake_commits)
+
+    overview = await GitHubService.get_overview("myrson2")
+    assert overview.total_repos == 40
+    assert overview.total_commits == 370
+    assert overview.is_mock is True
 
 
 @pytest.mark.asyncio
-async def test_calendar_maps_live_graphql_payload_through_transport():
-    payload = {
-        "data": {
-            "user": {
-                "contributionsCollection": {
-                    "contributionCalendar": {
-                        "totalContributions": 1510,
-                        "weeks": [
-                            {
-                                "contributionDays": [
-                                    {"date": "2026-11-30", "contributionCount": 3, "contributionLevel": "FIRST_QUARTILE"},
-                                    {"date": "2026-12-01", "contributionCount": 10, "contributionLevel": "FOURTH_QUARTILE"},
-                                ]
+async def test_overview_no_token_returns_fallback(monkeypatch):
+    monkeypatch.setattr(settings, "GITHUB_TOKEN", "")
+
+    async def fail_if_called(*args, **kwargs):
+        raise AssertionError("network client must not run when GITHUB_TOKEN is empty")
+
+    monkeypatch.setattr(github_service, "_fetch_user", fail_if_called)
+    monkeypatch.setattr(github_service, "_fetch_annual_commits", fail_if_called)
+
+    overview = await GitHubService.get_overview("myrson2")
+    assert overview.total_repos == 40
+    assert overview.total_commits == 370
+    assert overview.is_mock is True
+
+
+@pytest.mark.asyncio
+async def test_fetch_annual_commits_parses_graphql_payload():
+    class FakeClient:
+        async def post(self, url, json=None, headers=None):
+            return httpx.Response(
+                200,
+                json={
+                    "data": {
+                        "user": {
+                            "contributionsCollection": {
+                                "totalCommitContributions": 450
                             }
-                        ],
+                        }
                     }
-                }
-            }
-        }
-    }
-    client = FakeClient(post_route=lambda url, body: FakeResponse(200, payload))
-    service = GitHubService(transport_factory=lambda: GitHubTransport(client=client))
-
-    calendar = await service.get_calendar("myrson2")
-
-    assert calendar.total_contributions == 1510
-    assert calendar.weeks[0].days[0].level == 1
-    assert calendar.weeks[0].days[1].count == 10
-    assert calendar.weeks[0].days[1].level == 4
-    assert calendar.is_mock is False
-    assert client.posts[0]["url"].endswith("/graphql")
-    assert client.posts[0]["json"]["variables"] == {"login": "myrson2"}
-    assert client.posts[0]["headers"]["Authorization"] == "Bearer test-token"
-
-
-@pytest.mark.asyncio
-async def test_calendar_returns_sample_telemetry_on_graphql_rate_limit():
-    client = FakeClient(post_route=lambda url, body: FakeResponse(429, {"message": "rate limited"}))
-    service = GitHubService(transport_factory=lambda: GitHubTransport(client=client))
-
-    calendar = await service.get_calendar("myrson2")
-
-    assert calendar.is_mock is True
-    assert calendar.total_contributions > 0
-    assert len(calendar.weeks) > 0
-
-
-@pytest.mark.asyncio
-async def test_calendar_serves_last_good_flagged_sample_on_transport_error():
-    payload = {
-        "data": {
-            "user": {
-                "contributionsCollection": {
-                    "contributionCalendar": {
-                        "totalContributions": 1510,
-                        "weeks": [{"contributionDays": [
-                            {"date": "2026-12-01", "contributionCount": 10, "contributionLevel": "FOURTH_QUARTILE"}
-                        ]}],
-                    }
-                }
-            }
-        }
-    }
-    client = FakeClient(post_route=lambda url, body: FakeResponse(200, payload))
-    service = GitHubService(transport_factory=lambda: GitHubTransport(client=client))
-
-    live = await service.get_calendar("myrson2")
-    assert live.is_mock is False
-
-    clear_cache()
-    client.error = httpx.ReadTimeout("graphql timeout")
-    degraded = await service.get_calendar("myrson2")
-
-    assert degraded.is_mock is True
-    assert degraded.total_contributions == 1510
-    assert degraded.weeks[0].days[0].count == 10
-
-
-@pytest.mark.asyncio
-async def test_warm_overview_hit_skips_upstream_and_refresh_when_live():
-    def route(url, params):
-        if url.endswith("/users/myrson2"):
-            return FakeResponse(200, {"login": "myrson2", "public_repos": 40})
-        if url.endswith("/user/repos"):
-            return FakeResponse(
-                200, [{"name": "private"}],
-                {"link": '<https://api.github.com/user/repos?per_page=1&page=49>; rel="last"'},
+                },
             )
-        if url.endswith("/users/myrson2/repos"):
-            return FakeResponse(200, [{"name": "ColorGame", "fork": False}])
-        if url.endswith("/repos/myrson2/ColorGame/commits"):
-            return FakeResponse(200, [{}] * 6)
-        raise AssertionError(f"unexpected GET {url}")
 
-    client = FakeClient(get_route=route)
-    service = GitHubService(transport_factory=lambda: GitHubTransport(client=client))
-
-    live = await service.get_overview("myrson2")
-    assert live.is_mock is False
-    requests_after_first = len(client.requests)
-
-    tasks = RecordingBackgroundTasks()
-    warm = await service.get_overview("myrson2", background_tasks=tasks)
-
-    assert warm.total_commits == 6
-    assert warm.is_mock is False
-    assert len(client.requests) == requests_after_first
-    assert tasks.tasks == []
+    count = await _fetch_annual_commits(FakeClient(), "myrson2", {})
+    assert count == 450
 
 
 @pytest.mark.asyncio
-async def test_concurrent_refresh_runs_once_then_releases_lock():
-    gate = asyncio.Event()
-    started = asyncio.Event()
-    repo_list_calls = 0
-
-    async def route(url, params):
-        nonlocal repo_list_calls
-        if url.endswith("/users/myrson2/repos"):
-            repo_list_calls += 1
-            started.set()
-            await gate.wait()
-            return FakeResponse(200, [{"name": "ColorGame", "fork": False}])
-        if url.endswith("/repos/myrson2/ColorGame/commits"):
-            return FakeResponse(200, [{}] * 2)
-        raise AssertionError(f"unexpected GET {url}")
-
-    client = FakeClient(get_route=route)
-    service = GitHubService(transport_factory=lambda: GitHubTransport(client=client))
-
-    first = asyncio.create_task(service.refresh_commits("myrson2"))
-    await started.wait()
-    await service.refresh_commits("myrson2")  # sees in-flight refresh, returns immediately
-    gate.set()
-    await first
-
-    assert repo_list_calls == 1
-
-    # Lock was released: a later refresh runs again.
-    await service.refresh_commits("myrson2")
-    assert repo_list_calls == 2
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("status", [401, 403])
-async def test_overview_returns_sample_telemetry_on_auth_failure(status):
-    client = FakeClient(get_route=lambda url, params: FakeResponse(status, {"message": "Forbidden"}))
-    service = GitHubService(transport_factory=lambda: GitHubTransport(client=client))
-
-    overview = await service.get_overview("myrson2")
-
-    assert overview.is_mock is True
-    assert overview.total_commits == 370
-
-
-@pytest.mark.asyncio
-async def test_overview_marks_fixture_repo_count_as_sample_when_public_repos_missing():
-    def route(url, params):
-        if url.endswith("/users/myrson2"):
-            return FakeResponse(200, {"login": "myrson2"})
-        if url.endswith("/user/repos"):
-            return FakeResponse(404, {"message": "Not Found"})
-        if url.endswith("/users/myrson2/repos"):
-            return FakeResponse(200, [{"name": "ColorGame", "fork": False}])
-        if url.endswith("/repos/myrson2/ColorGame/commits"):
-            return FakeResponse(200, [{}] * 3)
-        raise AssertionError(f"unexpected GET {url}")
-
-    client = FakeClient(get_route=route)
-    service = GitHubService(transport_factory=lambda: GitHubTransport(client=client))
-
-    overview = await service.get_overview("myrson2")
-
-    assert overview.total_repos == 49
-    assert overview.total_commits == 3
-    assert overview.is_mock is True
-
-
-@pytest.mark.asyncio
-async def test_warm_sample_state_reschedules_refresh():
-    def route(url, params):
-        if url.endswith("/users/myrson2"):
-            return FakeResponse(200, {"login": "myrson2", "public_repos": 40})
-        if url.endswith("/user/repos"):
-            return FakeResponse(
-                200, [{"name": "private"}],
-                {"link": '<https://api.github.com/user/repos?per_page=1&page=49>; rel="last"'},
+async def test_fetch_annual_commits_returns_none_on_errors():
+    class ErrorClient:
+        async def post(self, url, json=None, headers=None):
+            return httpx.Response(
+                200,
+                json={"errors": [{"message": "Could not resolve to a User"}]},
             )
-        raise AssertionError(f"unexpected GET {url}")
 
-    client = FakeClient(get_route=route)
-    service = GitHubService(transport_factory=lambda: GitHubTransport(client=client))
-    tasks = RecordingBackgroundTasks()
-
-    first = await service.get_overview("myrson2", background_tasks=tasks)
-    assert first.is_mock is True
-    assert len(tasks.tasks) == 1
-    requests_after_first = len(client.requests)
-
-    second = await service.get_overview("myrson2", background_tasks=tasks)
-
-    assert second.is_mock is True
-    assert len(client.requests) == requests_after_first
-    assert len(tasks.tasks) == 2
+    count = await _fetch_annual_commits(ErrorClient(), "myrson2", {})
+    assert count is None
 
 
 @pytest.mark.asyncio
-async def test_failed_background_refresh_keeps_sample_telemetry():
-    def route(url, params):
-        if url.endswith("/users/myrson2"):
-            return FakeResponse(200, {"login": "myrson2", "public_repos": 40})
-        if url.endswith("/user/repos"):
-            return FakeResponse(
-                200, [{"name": "private"}],
-                {"link": '<https://api.github.com/user/repos?per_page=1&page=49>; rel="last"'},
-            )
-        raise AssertionError(f"unexpected GET {url}")
+async def test_fetch_annual_commits_returns_none_on_non_200():
+    class StatusClient:
+        async def post(self, url, json=None, headers=None):
+            return httpx.Response(401, json={"message": "Bad credentials"})
 
-    client = FakeClient(get_route=route)
-    service = GitHubService(transport_factory=lambda: GitHubTransport(client=client))
-    tasks = RecordingBackgroundTasks()
-
-    first = await service.get_overview("myrson2", background_tasks=tasks)
-    assert first.total_commits == 370
-    assert first.is_mock is True
-
-    client.error = httpx.ReadTimeout("commit scan timed out")
-    await service.refresh_commits("myrson2")
-
-    retry_tasks = RecordingBackgroundTasks()
-    second = await service.get_overview("myrson2", background_tasks=retry_tasks)
-    assert second.total_commits == 370
-    assert second.is_mock is True
-    assert len(retry_tasks.tasks) == 1
+    count = await _fetch_annual_commits(StatusClient(), "myrson2", {})
+    assert count is None

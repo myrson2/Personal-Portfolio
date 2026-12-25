@@ -54,7 +54,7 @@ When starting any task in this repository, always read the specifications in the
 - Framework: React 18+ with Vite and Bootstrap 5.3 + custom CSS.
 - Keep components modular, single-responsibility, and well-typed:
   - `ProfileHeader`: Banner, overlapping avatar, metadata badges, 3 CTAs (`Schedule meeting`, `Download CV`, `Join Community`).
-  - `AboutSection`: Bio copy, inline socials (`github / linkedin / facebook / instagram`), 4-column proof-of-work stat bar.
+  - `AboutSection`: Bio copy, inline socials (`github / linkedin / facebook / instagram`), 2-panel proof-of-work stat bar (`Repositories` and `Commits`).
   - `ProjectsSection`: 2 visual hero preview cards + 3 compact tabular row items + `All Projects ->` link.
   - `CertificationsSection`: Slideshow carousel with step controls + `Certifications ->` link.
   - `GitHubCalendarSection`: Activity contribution heat map rendered below certifications.
@@ -82,13 +82,18 @@ Before marking any task as complete or handing off to the user, execute these ch
    npm run build
    ```
    Must compile without TypeScript/JSX syntax errors or missing asset references.
-2. **Backend Startup**:
+2. **Backend Tests** (Windows-safe; packaged `pytest.exe` / bare `uv run pytest` may be blocked by Application Control):
    ```bash
    cd backend
-   uvicorn app.main:app --reload --port 8001
+   uv run python -m pytest tests -q
+   ```
+3. **Backend Startup**:
+   ```bash
+   cd backend
+   uv run uvicorn app.main:app --reload --port 8001
    ```
    Verify endpoints return valid JSON and `/docs` is accessible. Port `8001` is the local convention and matches the Vite proxy; port `8000` may be occupied by PostgreSQL.
-3. **Responsive Verification**:
+4. **Responsive Verification**:
    Verify layout integrity on both mobile (375px) and desktop (1200px+) viewports.
 
 ---

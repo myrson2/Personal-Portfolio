@@ -17,13 +17,13 @@ def clean_cache(monkeypatch):
 
 
 def test_overview_fallback_mode():
-    # In default test env with no GITHUB_TOKEN, should return mock fallback
+    # In default test env with no GITHUB_TOKEN, should return mock fallback with 40 repos / 370 commits
     response = client.get("/api/github/overview?username=myrson2")
     assert response.status_code == 200
     data = response.json()
     assert data["username"] == "myrson2"
-    assert data["total_repos"] == 49
-    assert data["total_commits"] > 0
+    assert data["total_repos"] == 40
+    assert data["total_commits"] == 370
     assert data["is_mock"] is True
     assert "cached_at" in data
 
@@ -38,4 +38,3 @@ def test_overview_caching_behavior():
     cached_at_2 = res2.json()["cached_at"]
 
     assert cached_at_1 == cached_at_2
-

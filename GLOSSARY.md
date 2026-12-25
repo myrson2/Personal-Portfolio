@@ -1,17 +1,17 @@
 # Personal Portfolio
 
-The portfolio's public-facing engineering showcase: profile identity, proof-of-work GitHub figures, curated project case studies, certifications, and visitor contact requests.
+An editorial developer portfolio showcasing verified engineering projects, credentials, and live GitHub activity to technical recruiters, collaborators, and hiring managers.
 
 ## Language
 
-**GitHub Overview**: The profile identity, repository count, commit total, and follower counts shown in the header and proof-of-work stat bar.
-_Avoid_: Stats bar, profile summary
+**Public Repository Count**:
+The total number of publicly visible repositories under the portfolio owner's GitHub profile, matching the count displayed on their public GitHub profile.
+_Avoid_: Owned repository count, private repository total, all-visibility repository count
 
-**Contribution Calendar**: The weekly heat map of a GitHub account's daily contribution activity shown below Certifications.
-_Avoid_: Activity graph, heat map
+**Annual Commits**:
+The total number of commit contributions authored by the portfolio owner across a rolling 365-day window, spanning both public and private repositories.
+_Avoid_: All-time commits, lifetime commits, total contributions
 
-**Live telemetry**: GitHub Overview or Contribution Calendar figures obtained directly from GitHub for the portfolio owner's account.
-_Avoid_: Real-time stats, live metrics
-
-**Sample telemetry**: GitHub Overview or Contribution Calendar figures served from bundled fixture data or the last-good cache when upstream figures are unavailable, visibly flagged to the visitor.
-_Avoid_: Mock data, fallback stats, dummy numbers
+**Proof-of-Work Stat Bar**:
+The two-panel metric summary in the About section pairing Public Repository Count (`Repositories`) with Annual Commits (`Commits`).
+_Avoid_: 4-column stat bar, Tech Stacks counter, Hackathons counter

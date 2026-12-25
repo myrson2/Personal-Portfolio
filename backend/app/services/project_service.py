@@ -2,14 +2,12 @@ import asyncio
 import json
 import logging
 from pathlib import Path
-from typing import List, Optional, Dict
-
-import httpx
+from typing import Callable, List, Optional, Dict
 
 from app.core.cache import get_cached, set_cached
 from app.core.config import settings
+from app.core.github_transport import DEFAULT_REPO_META, GitHubTransport
 from app.models.project import ProjectSummaryResponse, ProjectDetailResponse
-from app.services.github_service import fetch_repo_meta, _headers
 
 logger = logging.getLogger(__name__)
 
@@ -25,7 +23,8 @@ REPO_NAME_BY_SLUG: Dict[str, str] = {
 
 
 class ProjectService:
-    def __init__(self):
+    def __init__(self, transport_factory: Callable[[], GitHubTransport] = GitHubTransport):
+        self._transport_factory = transport_factory
         self._projects_cache: Dict[str, ProjectDetailResponse] = {}
         self._load_fixtures()
 
@@ -85,13 +84,12 @@ class ProjectService:
             return project
 
         repo_name = REPO_NAME_BY_SLUG.get(project.slug, project.title)
-        defaults = {"stars": 0, "forks": 0, "language": None, "pushed_at": None}
         try:
-            async with httpx.AsyncClient(timeout=5.0) as client:
-                meta = await fetch_repo_meta(client, settings.GITHUB_USERNAME, repo_name, _headers())
+            async with self._transport_factory() as transport:
+                meta = await transport.get_repo_meta(settings.GITHUB_USERNAME, repo_name)
         except Exception:
             logger.exception("Repo meta enrichment failed for slug %s", project.slug)
-            meta = defaults
+            meta = dict(DEFAULT_REPO_META)
 
         # Cache defaults on failure too, so a down/slow GitHub is not hammered.
         set_cached(cache_key, meta)

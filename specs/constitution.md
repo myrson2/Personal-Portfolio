@@ -30,7 +30,7 @@
   - React + Vite + Bootstrap frontend with subtle retro pixel-art styling.
   - Two-column editorial layout (left section headers, right content stream).
   - Profile Header: Top banner, overlapping circular avatar, metadata pill strip (Role, Location, Email, Online indicator), and 3 tactile CTA buttons (`Schedule meeting`, `Download CV`, `Join Community`) operating as validated interactive placeholders.
-  - About Section: Personal narrative, inline social links (`github / linkedin / facebook / instagram`), and a 4-column proof-of-work stat bar (`10 Tech Stacks`, `40 Repositories`, `10x Hackathons`, `5k+ Commits`).
+  - About Section: Personal narrative, inline social links (`github / linkedin / facebook / instagram`), and a 4-column proof-of-work stat bar (`10 Tech Stacks`, live `Repositories` and `Commits` counts — Sample telemetry fallback `49` / `370`, values ≥ 1,000 formatted as `5k+` — and `10x Hackathons`).
   - Projects Showcase: Hybrid display featuring 2 visual hero cards and a compact line-item list with horizontal rules.
   - Certifications Showcase: Interactive slideshow/carousel of credential cards.
   - GitHub Calendar: Visual contribution activity graph directly below Certifications.
@@ -46,3 +46,4 @@
 ### Amendment Log
 
 - **2026-11-19**: Line 41 revised from "deferred to M2" to "deferred beyond M2; tracked as a roadmap follow-up" so this constitution agrees with `specs/roadmap.md`. Developer sign-off recorded in `specs/feature/2026-11-19-milestone-2-closeout-and-release-readiness/specification.md` (grilling decisions Q7/Q8).
+- **2026-12-25**: Line 33 stat-bar literals revised from `40 Repositories` / `5k+ Commits` to live `Repositories` / `Commits` counters (Sample telemetry fallback `49` / `370`, ≥1,000 formatted `5k+`). Developer sign-off recorded in `specs/feature/2026-11-06-live-github-telemetry-showcase/validation.md` §5 (grilling decision Q8, 2026-12-25).

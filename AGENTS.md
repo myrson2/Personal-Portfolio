@@ -23,7 +23,7 @@ When starting any task in this repository, always read the specifications in the
 - **Subtle Retro Pixel-Art Integration**:
   - Incorporate subtle pixelated border-radius styles (`box-shadow` or stepped pixel borders) and pixel badges.
   - Tactile pressable buttons with active `:active` translation offsets.
-  - Monospace font styling for numerical counters (`10`, `40`, `10x`, `5k+`).
+  - Monospace font styling for numerical counters (live telemetry counters; e.g. `10`, `49`, `10x`, `5k+`, with exact counts such as `370` below 1,000).
   - **Never sacrifice WCAG 2.1 AA readability**: High contrast between text and background is mandatory.
 
 ### B. Two-Column Asymmetrical Editorial Layout
@@ -90,4 +90,20 @@ Before marking any task as complete or handing off to the user, execute these ch
    Verify endpoints return valid JSON and `/docs` is accessible. Port `8001` is the local convention and matches the Vite proxy; port `8000` may be occupied by PostgreSQL.
 3. **Responsive Verification**:
    Verify layout integrity on both mobile (375px) and desktop (1200px+) viewports.
+
+---
+
+## Agent skills
+
+### Issue tracker
+
+Issues and specs live in GitHub Issues (`myrson2/Personal-Portfolio`) via the `gh` CLI. See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+Canonical five-role vocabulary, matching label names as-is. See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Single-context: `GLOSSARY.md` and `docs/adr/` at the repo root. See `docs/agents/domain.md`.
 

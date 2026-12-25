@@ -66,3 +66,74 @@ def test_get_project_unknown_slug_returns_404():
     assert res.status_code == 404
     data = res.json()
     assert "not found" in data["detail"].lower()
+
+
+@pytest.mark.asyncio
+async def test_catalog_enriches_project_meta_through_shared_transport(monkeypatch):
+    from app.core.cache import clear_cache
+    from app.core.github_transport import GitHubTransport
+    from app.services.project_service import ProjectService
+    from tests.fakes import FakeClient, FakeResponse
+
+    clear_cache()
+    monkeypatch.setattr(settings, "GITHUB_TOKEN", "test-token")
+
+    def route(url, params):
+        return FakeResponse(
+            200,
+            {
+                "stargazers_count": 42 if url.endswith("/eMSME") else 7,
+                "forks_count": 3,
+                "language": "Python",
+                "pushed_at": "2026-12-01T00:00:00Z",
+            },
+        )
+
+    fake = FakeClient(get_route=route)
+    service = ProjectService(transport_factory=lambda: GitHubTransport(client=fake))
+
+    summaries = await service.get_all_projects_with_meta()
+
+    assert summaries[0].slug == "eMSME"
+    assert summaries[0].stars == 42
+    assert summaries[1].stars == 7
+    assert fake.requests[0]["headers"]["Authorization"] == "Bearer test-token"
+
+
+@pytest.mark.asyncio
+async def test_catalog_caches_defaults_when_repo_meta_upstream_fails(monkeypatch):
+    from app.core.cache import clear_cache, get_cached
+    from app.core.github_transport import GitHubTransport
+    from app.services.project_service import ProjectService
+    from tests.fakes import FakeClient, FakeResponse
+
+    clear_cache()
+    monkeypatch.setattr(settings, "GITHUB_TOKEN", "test-token")
+
+    def route(url, params):
+        if url.endswith("/eMSME"):
+            return FakeResponse(500, {"message": "boom"})
+        return FakeResponse(
+            200,
+            {
+                "stargazers_count": 7,
+                "forks_count": 1,
+                "language": "JavaScript",
+                "pushed_at": "2026-12-01T00:00:00Z",
+            },
+        )
+
+    fake = FakeClient(get_route=route)
+    service = ProjectService(transport_factory=lambda: GitHubTransport(client=fake))
+
+    summaries = await service.get_all_projects_with_meta()
+    assert summaries[0].slug == "eMSME"
+    assert summaries[0].stars == 0
+    assert summaries[1].stars == 7
+    assert get_cached("repo_meta_eMSME") == {"stars": 0, "forks": 0, "language": None, "pushed_at": None}
+
+    calls_after_first = len(fake.requests)
+    await service.get_all_projects_with_meta()
+    assert len(fake.requests) == calls_after_first
+
+    assert await service.get_project_by_slug_with_meta("missing") is None

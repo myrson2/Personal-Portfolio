@@ -8,7 +8,11 @@ function getLocalOverviewCache(username) {
     if (!raw) return null;
     const parsed = JSON.parse(raw);
     if (!parsed || typeof parsed !== 'object') return null;
-    if (username && parsed.username && parsed.username.toLowerCase() !== username.toLowerCase()) {
+    if (
+      username &&
+      (typeof parsed.username !== 'string' ||
+        parsed.username.toLowerCase() !== String(username).toLowerCase())
+    ) {
       return null;
     }
     return parsed;
@@ -18,14 +22,38 @@ function getLocalOverviewCache(username) {
   }
 }
 
-function setLocalOverviewCache(data) {
+function setLocalOverviewCache(data, username) {
   try {
     if (typeof window !== 'undefined' && window.localStorage && data && typeof data === 'object') {
-      window.localStorage.setItem(OVERVIEW_CACHE_KEY, JSON.stringify(data));
+      const payload = {
+        username: data.username || username,
+        name: data.name ?? null,
+        bio: data.bio ?? null,
+        avatar_url: data.avatar_url ?? null,
+        html_url: data.html_url ?? null,
+        total_repos: data.total_repos,
+        total_commits: data.total_commits,
+        followers: data.followers ?? 0,
+        following: data.following ?? 0,
+        status: data.status || 'Online',
+        cached_at: data.cached_at || new Date().toISOString(),
+      };
+      window.localStorage.setItem(OVERVIEW_CACHE_KEY, JSON.stringify(payload));
     }
   } catch (e) {
     console.warn('Failed to write overview to localStorage', e);
   }
+}
+
+function getStaticOverviewFallback(username) {
+  return {
+    username,
+    total_repos: 40,
+    total_commits: 370,
+    status: 'Online',
+    is_mock: true,
+    cached_at: new Date().toISOString(),
+  };
 }
 
 export async function fetchGitHubOverview(username = 'myrson2') {
@@ -35,29 +63,22 @@ export async function fetchGitHubOverview(username = 'myrson2') {
       throw new Error(`Failed to fetch overview: ${res.status}`);
     }
     const data = await res.json();
-    if (!data.is_mock) {
-      setLocalOverviewCache(data);
+    if (data && data.is_mock === false) {
+      setLocalOverviewCache(data, username);
       return data;
     }
     const cached = getLocalOverviewCache(username);
     if (cached) {
       return { ...cached, is_mock: true };
     }
-    return data;
+    return getStaticOverviewFallback(username);
   } catch (err) {
     console.warn('Backend proxy unavailable, using client fallback for overview', err);
     const cached = getLocalOverviewCache(username);
     if (cached) {
       return { ...cached, is_mock: true };
     }
-    return {
-      username,
-      total_repos: 40,
-      total_commits: 370,
-      status: 'Online',
-      is_mock: true,
-      cached_at: new Date().toISOString()
-    };
+    return getStaticOverviewFallback(username);
   }
 }
 

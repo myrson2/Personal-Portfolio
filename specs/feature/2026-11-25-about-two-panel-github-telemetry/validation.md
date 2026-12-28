@@ -4,7 +4,7 @@
 - **Feature ID**: `FEAT-ABOUT-TWO-PANEL-TELEMETRY`
 - **Milestone**: Post-M2 maintenance
 - **Date**: 2026-11-25
-- **Status**: Approved — Implemented (34/34 Pytest passed, 28/28 Vitest passed, clean Vite build, 2026-11-25)
+- **Status**: Approved — Implemented & Verified (69/69 Pytest passed, 34/34 Vitest passed, clean Vite build, `npm run lint` passed, 2026-12-28)
 
 ---
 
@@ -42,12 +42,12 @@ All backend tests run fully offline with `GITHUB_TOKEN` mocked or `httpx` stubbe
 
 | Constitutional Invariant | Status | Verification Plan |
 |-------------------------|--------|-------------------|
-| **70/30/20 Design System & Monospace Counters** | Planned | `.stat-counter` retains monospace typography; 2-column `.stat-bar` preserves hairline top border and single vertical divider; WCAG 2.1 AA contrast unchanged. |
-| **Two-Column Asymmetrical Editorial Layout** | Planned | `About` label remains anchored in the left column on desktop (`>= 768px`) and stacks cleanly on mobile (`375px`), with the 2 stat panels aligned side-by-side. |
-| **Zero Client Secret Leakage** | Planned | `GITHUB_TOKEN` stays exclusively in `backend/.env` and Render env vars; GraphQL and REST calls execute server-side only. |
-| **Upstream Resilience & Mock Fallbacks** | Planned | Concurrent upstream calls degrade atomically to `github_overview_fallback.json` (`HTTP 200`, `is_mock: true`) on backend and `localStorage` → static fallback on frontend. |
-| **In-Memory TTL Cache (15–60 min)** | Planned | `overview_{username}` continues using shared `TTLCache` (`CACHE_TTL_SECONDS`). |
-| **Scope Discipline** | Planned | Zero new packages, databases, auth mechanisms, or 3D libraries introduced; ~150 lines of legacy pagination code removed. |
+| **70/30/20 Design System & Monospace Counters** | Verified | `.stat-counter` retains monospace typography (`Courier Prime`, `color: #111827` on white); 2-column `.stat-bar` preserves hairline top border and single `1px` vertical divider. |
+| **Two-Column Asymmetrical Editorial Layout** | Verified | Browser CDP geometry checks: `About` label anchored left on `1280px` (`label.right 346.5 <= content.left 378.5`) and stacked above content on `375px` (`content.top 1116 > label.top 1066`), with 2 equal-width panels side-by-side at both widths. |
+| **Zero Client Secret Leakage** | Verified | `GITHUB_TOKEN` stays exclusively in backend env/`app/core/config.py`; REST + GraphQL run server-side; 0 matches for `GITHUB_TOKEN`/`ghp_`/`github_pat_` across `frontend/` (excluding `node_modules`) and `.env.example` values remain empty. |
+| **Upstream Resilience & Mock Fallbacks** | Verified | Concurrent upstream calls degrade atomically to `github_overview_fallback.json` (`HTTP 200`, `40`/`370`, `is_mock: true`) on backend (never mixing live/fixture halves) and `localStorage` → static fallback on frontend, all `localStorage` calls guarded by `try/catch`. |
+| **In-Memory TTL Cache (15–60 min)** | Verified | `overview_{username}` stores `GitHubOverviewResponse` directly in shared `TTLCache` (`CACHE_TTL_SECONDS`); warm `get_overview` reads measured at `~0.01ms` (`< 1ms`). |
+| **Scope Discipline** | Verified | Zero new packages, databases, auth mechanisms, or 3D libraries introduced; `compute_total_commits`, `refresh_commits`, `OverviewState`, `_fallback_total_commits`, `_refresh_locks`, and `BackgroundTasks` removed from overview path. |
 
 ---
 
@@ -75,9 +75,25 @@ All backend tests run fully offline with `GITHUB_TOKEN` mocked or `httpx` stubbe
 
 ## Acceptance Criteria Checklist
 
-- [ ] `Tech Stacks` and `Hackathons` panels are completely removed from `AboutSection.jsx`.
-- [ ] `AboutSection.jsx` renders 2 panels (`Repositories` left, `Commits` right) in a 2-column grid at `375px` and `1200px+`.
-- [ ] `GET /api/github/overview` sets `total_repos` from `GET /users/{username}` (`public_repos`) and `total_commits` from GraphQL `contributionsCollection.totalCommitContributions`.
-- [ ] Legacy multi-repo commit pagination, `/user/repos` private count, and `BackgroundTasks` refresh code are deleted from `backend/app/services/github_service.py`.
-- [ ] Cold-load flash (`49` / `5k+`) is replaced by `'—'`, counts `< 10,000` render exact locale-formatted numbers, and `localStorage` (`portfolio_overview_cache`) caches live overview responses.
-- [ ] All backend `pytest` suites, frontend `Vitest` suites, `npm run lint`, and `npm run build` pass with zero errors.
+- [x] `Tech Stacks` and `Hackathons` panels are completely removed from `AboutSection.jsx`.
+- [x] `AboutSection.jsx` renders 2 panels (`Repositories` left, `Commits` right) in a 2-column grid at `375px` and `1200px+`.
+- [x] `GET /api/github/overview` sets `total_repos` from `GET /users/{username}` (`public_repos`) and `total_commits` from GraphQL `contributionsCollection.totalCommitContributions`.
+- [x] Legacy multi-repo commit pagination, `/user/repos` private count, and `BackgroundTasks` refresh code are deleted from `backend/app/services/github_service.py`.
+- [x] Cold-load flash (`49` / `5k+`) is replaced by `'—'`, counts `< 10,000` render exact locale-formatted numbers, and `localStorage` (`portfolio_overview_cache`) caches live overview responses.
+- [x] All backend `pytest` suites, frontend `Vitest` suites, `npm run lint`, and `npm run build` pass with zero errors.
+
+---
+
+## Verification Evidence (2026-12-28)
+
+- **Backend `pytest`** (`uv run python -m pytest tests -q`): **69/69 passed** (`test_github_overview.py` covers rows 1–2; rewritten `test_github_live.py` covers rows 3–6 plus strict non-boolean integer checks, `6.0s` timeout, Bearer headers, concurrency proof, zero `/user/repos` or `/commits` calls, and calendar preservation).
+- **Frontend** (`npm run lint`, `npm test -- --run`, `npm run build`): lint passed; **34/34 Vitest tests passed** across 6 files (`AboutSection.test.jsx` has 18 tests); Vite production build succeeded cleanly.
+- **Live Server Smoke (`port 8001`, real `GITHUB_TOKEN` from `backend/.env`)**:
+  - `GET /api/health` → `200`, `GET /docs` → `200`.
+  - Cold `GET /api/github/overview?username=myrson2` → `200`, `is_mock: false`, `total_repos: 45`, `total_commits: 407`.
+  - Cross-checked unauthenticated `https://api.github.com/users/myrson2` → `public_repos = 45` (**exact match**).
+  - Warm `get_overview` cache read → `~0.01ms`; `cached_at` unchanged across cached calls.
+- **Fallback Server Smoke** (`GITHUB_TOKEN=""` via process env override, `.env` untouched): `GET /api/github/overview?username=myrson2` → `200`, `total_repos: 40`, `total_commits: 370`, `is_mock: true`.
+- **Real Browser Layout Check (headless Edge via CDP, Vite proxy → live backend)**:
+  - At `375px` and `1280px`: exactly 2 `.stat-item` panels (`Repositories` then `Commits`), equal-width side-by-side columns (`167.5px 167.5px` at `375px`, `348px 348px` at `1280px`), single `1px` divider on Panel 1 only, monospace `.stat-counter` rendering live `45` / `407` with no fallback notice.
+  - `localStorage.getItem('portfolio_overview_cache')` populated with the live `45` / `407` response after page load.

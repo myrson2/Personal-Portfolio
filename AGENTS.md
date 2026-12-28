@@ -23,7 +23,7 @@ When starting any task in this repository, always read the specifications in the
 - **Subtle Retro Pixel-Art Integration**:
   - Incorporate subtle pixelated border-radius styles (`box-shadow` or stepped pixel borders) and pixel badges.
   - Tactile pressable buttons with active `:active` translation offsets.
-  - Monospace font styling for numerical counters (live telemetry counters; e.g. `10`, `49`, `10x`, `5k+`, with exact counts such as `370` below 1,000).
+  - Monospace font styling for numerical counters (live telemetry counters; e.g. `40`, `370`, `1,420`, `10k+`, with exact locale-formatted counts below `10,000` and `—` while loading).
   - **Never sacrifice WCAG 2.1 AA readability**: High contrast between text and background is mandatory.
 
 ### B. Two-Column Asymmetrical Editorial Layout

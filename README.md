@@ -31,8 +31,8 @@ An interactive, high-performance personal portfolio for **Jose Myrson O. Beros**
 |            v                       v                       v             |
 |  [ GitHub REST / GraphQL ] [ GitHub GraphQL ] [ GitHub metadata API ]     |
 |  /api/health | /api/contact/send (Resend email; mock fallback)          |
-|  Failures -> deterministic JSON fixtures (is_mock: true); commit totals  |
-|  refresh via BackgroundTasks off the response path.                     |
+|  Failures -> deterministic JSON fixtures (is_mock: true). Overview fetches   |
+|  public_repos + GraphQL totalCommitContributions concurrently.             |
 +--------------------------------------------------------------------------+
 ```
 
@@ -48,7 +48,7 @@ An interactive, high-performance personal portfolio for **Jose Myrson O. Beros**
 ## Core Sections
 
 1. **Profile Header**: Top banner with overlapping circular avatar, metadata pill strip (`Software Engineer`, `Philippines`, `Email`, `Online` indicator), and 3 tactile CTA buttons. `Schedule meeting` opens a contact-request modal delivered by `POST /api/contact/send`; `Download CV` and `Join Community` remain validated interactive placeholders. Live calendar booking is deferred beyond Milestone 2 (see the roadmap's Deferred Backlog).
-2. **About Section**: Personal bio narrative, inline lowercase social links (`github / linkedin / facebook / instagram`), and a 4-column proof-of-work stat bar (`10 Tech Stacks`, live repository count, `10x Hackathons`, live commit total).
+2. **About Section**: Personal bio narrative, inline lowercase social links (`github / linkedin / facebook / instagram`), and a 2-panel proof-of-work stat bar (`Repositories` showing public repository count, `Commits` showing rolling 365-day annual commit contributions).
 3. **Projects Showcase**: Hybrid layout featuring 2 large visual hero project cards (**eMSME** and **ColorGame**) with five-tab case-study modals, followed by a compact 3-row list with horizontal hairline dividers and an `All Projects ->` link.
 4. **Certifications & Activity**:
    - Interactive slideshow/carousel of credential cards.
@@ -138,13 +138,13 @@ Create a `backend/.env` for live GitHub telemetry. Never commit this file:
 
 ```bash
 GITHUB_USERNAME=myrson2
-GITHUB_TOKEN=github_pat_...   # fine-grained PAT, all repositories
+GITHUB_TOKEN=github_pat_...   # fine-grained PAT, public repositories read-only
 CACHE_TTL_SECONDS=900
 RESEND_API_KEY=               # optional; empty = deterministic mock mode
 RESEND_TO_EMAIL=
 ```
 
-The repository counter uses the authenticated `GET /user/repos?visibility=all` endpoint so it includes private repositories. For a fine-grained PAT, select **All repositories** and grant **Metadata: read-only** plus **Contents: read** (needed for commit counting). A public-only token will report just the public repository count (for example, 40 instead of 49). For local-only verification, `GITHUB_TOKEN` can temporarily be set to `gh auth token` when the GitHub CLI is authenticated with `repo` scope; use a dedicated token for production. Never commit this file or add `GITHUB_TOKEN` to CI workflow files — in production it is injected only through the Render dashboard.
+The repository counter reads `public_repos` from `GET /users/{username}` (matching the public GitHub profile) and the commit counter reads `totalCommitContributions` (rolling 365 days) from GraphQL, fetched concurrently on cache misses. No private-repository access or `Contents` scope is required: a fine-grained PAT scoped to **Public Repositories (read-only)** with **Metadata: read-only** is sufficient. For local-only verification, `GITHUB_TOKEN` can temporarily be set to `gh auth token`; use a dedicated token for production. Never commit this file or add `GITHUB_TOKEN` to CI workflow files — in production it is injected only through the Render dashboard. See [ADR-0001](docs/adr/0001-github-overview-public-repos-and-annual-commits.md).
 
 Without a token the API stays up and serves deterministic fixture data with `is_mock: true`. FastAPI interactive Swagger docs will be available at [http://localhost:8001/docs](http://localhost:8001/docs).
 
@@ -197,12 +197,14 @@ Swagger UI: [http://localhost:8001/docs](http://localhost:8001/docs).
 
 The codebase is governed by formal specifications located in the `specs/` directory:
 - [System Constitution & Invariants](specs/constitution.md)
+- [Architecture Decision Records](docs/adr/) (notably [ADR-0001](docs/adr/0001-github-overview-public-repos-and-annual-commits.md) for GitHub overview telemetry)
 - [Mission & Product Charter](specs/mission.md)
 - [Technology Stack Matrix](specs/tech-stack.md)
 - [Roadmap & Milestone Verification](specs/roadmap.md)
 - [Implementation Context & Runbook](specs/context.md)
 - [Feature Specification Triads](specs/feature/) — one folder per feature (`specification.md`, `implementation.md`, `validation.md`)
-- [Milestone 2 Closeout & Release Readiness](specs/feature/2026-11-19-milestone-2-closeout-and-release-readiness/) — current plan record
+- [About Two-Panel GitHub Telemetry](specs/feature/2026-11-25-about-two-panel-github-telemetry/) — authoritative GitHub overview & About stat bar spec
+- [Milestone 2 Closeout & Release Readiness](specs/feature/2026-11-19-milestone-2-closeout-and-release-readiness/) — historical M2 plan record
 
 ---
 

@@ -1,5 +1,8 @@
 # validation.md — Live GitHub Telemetry + Showcase
 
+> **⚠️ SUPERSEDED TELEMETRY CONTRACT (2026-12-28):**
+> Q2/Q3/Q6, the `OverviewState` / `/user/repos` / background-scan rows, and the `49` repo assertions below are **historical only** and must not be used as acceptance criteria. Current overview validation lives in [`../2026-11-25-about-two-panel-github-telemetry/validation.md`](../2026-11-25-about-two-panel-github-telemetry/validation.md) and [ADR-0001](../../../docs/adr/0001-github-overview-public-repos-and-annual-commits.md).
+
 - **Feature ID:** `FEAT-M1-GITHUB-LIVE`
 - **Milestone:** M1
 - **Date:** 2026-11-06

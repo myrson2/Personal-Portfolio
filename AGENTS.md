@@ -38,6 +38,7 @@ When starting any task in this repository, always read the specifications in the
 ### D. Upstream Resilience & Mock Fallbacks
 - The frontend must never crash if the backend or GitHub API is offline or rate-limited.
 - The FastAPI backend must provide in-memory TTL caching and deterministic fallback JSON fixtures when GitHub is unreachable or unauthenticated.
+- **Overview telemetry contract (locked — do not regress)**: `GET /api/github/overview` must fetch `public_repos` from `GET /users/{username}` and `totalCommitContributions` (rolling 365 days) from GraphQL concurrently (`asyncio.gather` in `httpx.AsyncClient(timeout=6.0)`), cache `GitHubOverviewResponse` directly under `overview_{username}`, and return atomic `40`/`370` fixture fallback (`is_mock: true`) on any failure. **Never reintroduce** `/user/repos` overview counts, per-repository commit scans, `OverviewState`, `BackgroundTasks` on overview, `commits_total_*` cache keys, or a `49` fallback. `specs/feature/2026-12-25-github-telemetry-closeout/` was retired and deleted; `specs/feature/2026-11-06-*` is superseded historical record (see `docs/adr/0001-github-overview-public-repos-and-annual-commits.md`).
 
 ### E. Scope Discipline (Milestone 1)
 - **Do not introduce**:

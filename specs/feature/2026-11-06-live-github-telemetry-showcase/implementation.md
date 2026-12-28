@@ -1,5 +1,8 @@
 # implementation.md — Live GitHub Telemetry + Showcase
 
+> **⚠️ SUPERSEDED — DO NOT IMPLEMENT OVERVIEW TELEMETRY FROM THIS DOCUMENT (2026-12-28):**
+> Overview architecture (`OverviewState`, `/user/repos` counts, `BackgroundTasks` / inline `refresh_commits` scans, `commits_total_*` keys, `49` fallback) is retired. Authoritative spec: [`../2026-11-25-about-two-panel-github-telemetry/`](../2026-11-25-about-two-panel-github-telemetry/implementation.md) and [ADR-0001](../../../docs/adr/0001-github-overview-public-repos-and-annual-commits.md).
+
 - **Feature ID:** `FEAT-M1-GITHUB-LIVE`
 - **Milestone:** M1
 - **Date:** 2026-11-06

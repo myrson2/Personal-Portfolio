@@ -1,5 +1,8 @@
 # specification.md — Live GitHub Telemetry + Showcase
 
+> **⚠️ SUPERSEDED — DO NOT IMPLEMENT OVERVIEW TELEMETRY FROM THIS DOCUMENT (2026-12-28):**
+> The `/api/github/overview` and About stat-bar rules in this historical spec (`OverviewState`, `/user/repos` all-visibility counts, `BackgroundTasks` commit scans, `commits_total_*` keys, `49` fallback, `5k+` formatting) were replaced by [`specs/feature/2026-11-25-about-two-panel-github-telemetry/`](../2026-11-25-about-two-panel-github-telemetry/specification.md) and [ADR-0001](../../../docs/adr/0001-github-overview-public-repos-and-annual-commits.md). Do not restore them.
+
 - **Feature ID:** `FEAT-M1-GITHUB-LIVE`
 - **Milestone:** Milestone 1 (per `specs/roadmap.md` Workstream 2 & 3) — refreshed live metrics; not M2 CI/CD, not M3 AI sandbox
 - **Date:** 2026-11-06

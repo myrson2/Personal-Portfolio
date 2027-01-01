@@ -46,12 +46,10 @@ def _is_valid_count(value) -> bool:
     return isinstance(value, int) and not isinstance(value, bool)
 
 
-async def _fetch_user(
-    client: httpx.AsyncClient, username: str, headers: dict
-) -> Optional[dict]:
+async def _fetch_user(transport: GitHubTransport, username: str) -> Optional[dict]:
     """Fetch GET /users/{username}; return the user dict or None on any failure."""
     try:
-        res = await client.get(f"{GITHUB_API}/users/{username}", headers=headers)
+        res = await transport.get(f"/users/{username}")
         if res.status_code != 200:
             logger.warning(
                 "GitHub user profile fetch for %s failed with status %s",
@@ -59,29 +57,19 @@ async def _fetch_user(
                 res.status_code,
             )
             return None
-        data = res.json()
-        if not isinstance(data, dict):
+        if not isinstance(res.data, dict):
             logger.warning("GitHub user profile payload for %s is not an object", username)
             return None
-        return data
+        return res.data
     except Exception as exc:
         logger.warning("GitHub user profile fetch failed for %s: %s", username, exc)
         return None
 
 
-async def _fetch_annual_commits(
-    client: httpx.AsyncClient, username: str, headers: dict
-) -> Optional[int]:
+async def _fetch_annual_commits(transport: GitHubTransport, username: str) -> Optional[int]:
     """Fetch rolling 365-day totalCommitContributions via GraphQL; None on failure."""
     try:
-        res = await client.post(
-            f"{GITHUB_API}/graphql",
-            json={
-                "query": ANNUAL_COMMITS_QUERY,
-                "variables": {"login": username},
-            },
-            headers=headers,
-        )
+        res = await transport.post_graphql(ANNUAL_COMMITS_QUERY, {"login": username})
         if res.status_code != 200:
             logger.warning(
                 "GitHub GraphQL commits fetch for %s failed with status %s",
@@ -89,7 +77,7 @@ async def _fetch_annual_commits(
                 res.status_code,
             )
             return None
-        body = res.json()
+        body = res.data
         if not isinstance(body, dict) or body.get("errors"):
             logger.warning("GitHub GraphQL commits fetch for %s returned errors", username)
             return None
@@ -195,14 +183,16 @@ class GitHubService:
             set_cached(cache_key, fallback)
             return fallback
 
-        headers = _headers()
         user = None
         annual_commits = None
         try:
+            # ADR-0001: one httpx.AsyncClient(timeout=6.0) per uncached overview fetch;
+            # both calls run concurrently and results are merged atomically.
             async with httpx.AsyncClient(timeout=OVERVIEW_TIMEOUT_SECONDS) as client:
+                transport = GitHubTransport(client=client, timeout=OVERVIEW_TIMEOUT_SECONDS)
                 user, annual_commits = await asyncio.gather(
-                    _fetch_user(client, username, headers),
-                    _fetch_annual_commits(client, username, headers),
+                    _fetch_user(transport, username),
+                    _fetch_annual_commits(transport, username),
                 )
         except Exception:
             logger.exception("Overview fetch failed for %s", username)

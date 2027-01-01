@@ -7,9 +7,10 @@ import httpx
 from app.core.config import settings
 
 GITHUB_API = "https://api.github.com"
-REST_TIMEOUT = 5.0
-GRAPHQL_TIMEOUT = 6.0
-DEFAULT_REPO_META = {"stars": 0, "forks": 0, "language": None, "pushed_at": None}
+DEFAULT_TIMEOUT = 6.0
+# Retained per ADR-0001: generic pagination helpers are not wired into get_overview.
+REST_TIMEOUT = DEFAULT_TIMEOUT
+GRAPHQL_TIMEOUT = DEFAULT_TIMEOUT
 
 
 @dataclass(frozen=True)
@@ -48,13 +49,14 @@ def parse_last_page(link_header: Optional[str]) -> Optional[int]:
 class GitHubTransport:
     """Single upstream transport adapter for GitHub REST and GraphQL."""
 
-    def __init__(self, client: Optional[httpx.AsyncClient] = None):
+    def __init__(self, client: Optional[httpx.AsyncClient] = None, timeout: float = DEFAULT_TIMEOUT):
         self._client = client
         self._owns_client = client is None
+        self.timeout = timeout
 
     async def __aenter__(self) -> "GitHubTransport":
         if self._owns_client:
-            self._client = httpx.AsyncClient(timeout=REST_TIMEOUT)
+            self._client = httpx.AsyncClient(timeout=self.timeout)
         return self
 
     async def __aexit__(self, exc_type, exc, tb) -> None:
@@ -101,6 +103,7 @@ class GitHubTransport:
         max_pages: int = 10,
         empty_status: Optional[int] = None,
     ) -> Optional[list]:
+        # Retained per ADR-0001 (generic helper). Not wired into get_overview.
         params = dict(params or {})
         pages: list = []
         for _ in range(max_pages):
@@ -122,32 +125,12 @@ class GitHubTransport:
                 break
         return pages
 
-    async def get_owned_repo_count(self) -> Optional[int]:
-        res = await self.get(
-            "/user/repos",
-            params={"per_page": 1, "page": 1, "affiliation": "owner", "visibility": "all"},
-        )
-        if res.status_code != 200 or not isinstance(res.data, list):
-            return None
-        return parse_last_page(res.headers.get("link")) or len(res.data)
-
-    async def get_repo_meta(self, owner: str, repo: str) -> dict:
-        res = await self.get(f"/repos/{owner}/{repo}")
-        if res.status_code != 200 or not isinstance(res.data, dict):
-            return dict(DEFAULT_REPO_META)
-        return {
-            "stars": res.data.get("stargazers_count", 0),
-            "forks": res.data.get("forks_count", 0),
-            "language": res.data.get("language"),
-            "pushed_at": res.data.get("pushed_at"),
-        }
-
     async def post_graphql(self, query: str, variables: dict) -> TransportResponse:
         return await self._send(
             self._client.post(
                 f"{GITHUB_API}/graphql",
                 json={"query": query, "variables": variables},
                 headers=self._headers(),
-                timeout=GRAPHQL_TIMEOUT,
+                timeout=self.timeout,
             )
         )

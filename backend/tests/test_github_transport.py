@@ -48,13 +48,10 @@ async def test_transport_normalizes_upstream_failures():
 @pytest.mark.asyncio
 @pytest.mark.parametrize("status", [401, 403])
 async def test_transport_normalizes_auth_failures(status):
-    client = FakeClient([FakeResponse(status, {"message": "Unauthorized"}), FakeResponse(status, {"message": "Unauthorized"})])
+    client = FakeClient([FakeResponse(status, {"message": "Unauthorized"})])
 
     async with GitHubTransport(client=client) as transport:
         assert await transport.get_pages("/users/myrson2/repos") is None
-        assert await transport.get_repo_meta("myrson2", "eMSME") == {
-            "stars": 0, "forks": 0, "language": None, "pushed_at": None,
-        }
 
 
 @pytest.mark.asyncio
@@ -71,36 +68,8 @@ async def test_transport_paginates_by_page_size_without_link_header():
     assert client.requests[1]["params"]["page"] == 2
 
 
-@pytest.mark.asyncio
-async def test_transport_counts_owned_repos_via_link_header():
-    client = FakeClient([
-        FakeResponse(200, [{"name": "private"}], {"link": '<https://api.github.com/user/repos?per_page=1&page=49>; rel="last"'}),
-    ])
-
-    async with GitHubTransport(client=client) as transport:
-        count = await transport.get_owned_repo_count()
-
-    assert count == 49
-    assert client.requests[0]["params"]["visibility"] == "all"
-    assert client.requests[0]["params"]["affiliation"] == "owner"
-
-
-@pytest.mark.asyncio
-async def test_transport_reads_repo_meta_with_defaults_on_failure():
-    ok = FakeClient([FakeResponse(200, {
-        "stargazers_count": 12, "forks_count": 3, "language": "Python", "pushed_at": "2026-01-01T00:00:00Z"
-    })])
-    not_found = FakeClient([FakeResponse(404, {"message": "Not Found"})])
-
-    async with GitHubTransport(client=ok) as transport:
-        assert await transport.get_repo_meta("myrson2", "eMSME") == {
-            "stars": 12, "forks": 3, "language": "Python", "pushed_at": "2026-01-01T00:00:00Z"
-        }
-
-    async with GitHubTransport(client=not_found) as transport:
-        assert await transport.get_repo_meta("myrson2", "missing") == {
-            "stars": 0, "forks": 0, "language": None, "pushed_at": None
-        }
+# get_owned_repo_count() and get_repo_meta() were removed (dead in production;
+# owned-count shape conflicts with ADR-0001 overview semantics). See ADR-0001.
 
 
 @pytest.mark.asyncio

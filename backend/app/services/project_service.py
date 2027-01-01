@@ -127,16 +127,19 @@ async def get_projects() -> ProjectsResponse:
                 has_owned_repos = any(
                     (r.get("owner") or {}).get("login", "").lower() == owner_login for r in repos
                 )
-                # Guard against token/account mismatch: don't overwrite a good snapshot with an empty live result.
-                if projects or has_owned_repos:
-                    _write_snapshot(projects)
-                    response = ProjectsResponse(
-                        projects=projects, is_mock=False, source="live", cached_at=_now()
-                    )
-                else:
+                # Guard against token/account mismatch: don't overwrite a good snapshot when the
+                # live payload belongs to a different owner. An empty repo list is a legitimate
+                # zero-owned-repo live result and must be treated as live success.
+                owner_mismatch = bool(repos) and not has_owned_repos
+                if owner_mismatch:
                     logger.warning(
                         "Live projects fetch returned repos but none matched owner %s; preserving snapshot",
                         settings.GITHUB_USERNAME,
+                    )
+                else:
+                    _write_snapshot(projects)
+                    response = ProjectsResponse(
+                        projects=projects, is_mock=False, source="live", cached_at=_now()
                     )
         except Exception:
             logger.exception("Live projects fetch failed")

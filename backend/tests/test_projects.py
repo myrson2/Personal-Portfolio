@@ -172,5 +172,23 @@ def test_owner_mismatch_does_not_overwrite_snapshot(monkeypatch, tmp_path):
     assert json.loads((tmp_path / "snap.json").read_text()) == snapshot
 
 
+def test_zero_owned_repos_live_success_writes_empty_snapshot(monkeypatch, tmp_path):
+    (tmp_path / "snap.json").write_text(json.dumps([{
+        "name": "stale",
+        "language": "Python",
+        "description": "old",
+        "html_url": "https://github.com/myrson2/stale",
+    }]))
+
+    mock_github(monkeypatch, lambda url, params: FakeResponse(200, []))
+
+    body = client.get("/api/projects").json()
+
+    assert body["source"] == "live"
+    assert body["is_mock"] is False
+    assert body["projects"] == []
+    assert json.loads((tmp_path / "snap.json").read_text()) == []
+
+
 def test_detail_endpoint_removed():
     assert client.get("/api/projects/eMSME").status_code == 404

@@ -32,6 +32,20 @@ async def test_transport_follows_link_header_pagination():
 
 
 @pytest.mark.asyncio
+async def test_transport_omits_auth_header_when_token_not_configured(monkeypatch):
+    monkeypatch.setattr(settings, "GITHUB_TOKEN", "")
+    client = FakeClient([FakeResponse(200, [{"name": "repo-1"}])])
+
+    async with GitHubTransport(client=client) as transport:
+        pages = await transport.get_pages("/users/myrson2/repos", {"per_page": 100, "type": "owner"})
+
+    assert pages == [{"name": "repo-1"}]
+    assert "Authorization" not in client.requests[0]["headers"]
+    assert client.requests[0]["headers"]["Accept"] == "application/vnd.github.v3+json"
+    assert client.requests[0]["headers"]["User-Agent"] == "Personal-Portfolio-Proxy"
+
+
+@pytest.mark.asyncio
 async def test_transport_normalizes_upstream_failures():
     empty_repo = FakeClient([FakeResponse(409, {"message": "Git Repository is empty"})])
     rate_limited = FakeClient([FakeResponse(429, {"message": "API rate limit exceeded"})])

@@ -37,7 +37,7 @@
 #### Workstream 2: Frontend Implementation
 - Implement responsive two-column editorial layout:
   - **Header Section**: Top banner with overlapping circular avatar, metadata badges (`Software Engineer`, `Philippines`, `Email`, `Online` indicator), and 3 tactile pixel-styled buttons (`Schedule meeting`, `Download CV`, `Join Community`).
-  - **About Section**: Personal bio, inline text social links (`github / linkedin / facebook / instagram`), and a 4-column divider stat bar displaying live counts (`10 Tech Stacks`, `40 Repositories`, `10x Hackathons`, `5k+ Commits`).
+  - **About Section**: Personal bio, inline text social links (`github / linkedin / facebook / instagram`), and a 2-panel proof-of-work stat bar displaying live counts (`Repositories` and `Commits` — sample telemetry fallback `40` / `370`, `—` while loading, values `< 10,000` formatted with locale separators and `>= 10,000` formatted as `10k+`).
   - **Projects Showcase**: 2 visual featured hero preview cards followed by a 3-row compact table list with horizontal hairline dividers and an `All Projects ->` link.
   - **Certifications Showcase**: Slideshow carousel component with clean card placeholders and step controls, followed by a `Certifications ->` link.
   - **GitHub Contribution Calendar**: Visual contribution heat map embedded directly below the Certifications slideshow.

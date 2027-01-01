@@ -23,7 +23,7 @@ When starting any task in this repository, always read the specifications in the
 - **Subtle Retro Pixel-Art Integration**:
   - Incorporate subtle pixelated border-radius styles (`box-shadow` or stepped pixel borders) and pixel badges.
   - Tactile pressable buttons with active `:active` translation offsets.
-  - Monospace font styling for numerical counters (`10`, `40`, `10x`, `5k+`).
+  - Monospace font styling for numerical counters (live telemetry counters; e.g. `40`, `370`, `1,420`, `10k+`, with exact locale-formatted counts below `10,000` and `—` while loading).
   - **Never sacrifice WCAG 2.1 AA readability**: High contrast between text and background is mandatory.
 
 ### B. Two-Column Asymmetrical Editorial Layout
@@ -38,6 +38,7 @@ When starting any task in this repository, always read the specifications in the
 ### D. Upstream Resilience & Mock Fallbacks
 - The frontend must never crash if the backend or GitHub API is offline or rate-limited.
 - The FastAPI backend must provide in-memory TTL caching and deterministic fallback JSON fixtures when GitHub is unreachable or unauthenticated.
+- **Overview telemetry contract (locked — do not regress)**: `GET /api/github/overview` must fetch `public_repos` from `GET /users/{username}` and `totalCommitContributions` (rolling 365 days) from GraphQL concurrently (`asyncio.gather` in `httpx.AsyncClient(timeout=6.0)`), cache `GitHubOverviewResponse` directly under `overview_{username}`, and return atomic `40`/`370` fixture fallback (`is_mock: true`) on any failure. **Never reintroduce** `/user/repos` overview counts, per-repository commit scans, `OverviewState`, `BackgroundTasks` on overview, `commits_total_*` cache keys, or a `49` fallback. `specs/feature/2026-12-25-github-telemetry-closeout/` was retired and deleted; `specs/feature/2026-11-06-*` is superseded historical record (see `docs/adr/0001-github-overview-public-repos-and-annual-commits.md`).
 
 ### E. Scope Discipline (Milestone 1)
 - **Do not introduce**:
@@ -82,12 +83,33 @@ Before marking any task as complete or handing off to the user, execute these ch
    npm run build
    ```
    Must compile without TypeScript/JSX syntax errors or missing asset references.
-2. **Backend Startup**:
+2. **Backend Tests** (Windows-safe; packaged `pytest.exe` / bare `uv run pytest` may be blocked by Application Control):
    ```bash
    cd backend
-   uvicorn app.main:app --reload --port 8001
+   uv run python -m pytest tests -q
+   ```
+3. **Backend Startup**:
+   ```bash
+   cd backend
+   uv run uvicorn app.main:app --reload --port 8001
    ```
    Verify endpoints return valid JSON and `/docs` is accessible. Port `8001` is the local convention and matches the Vite proxy; port `8000` may be occupied by PostgreSQL.
-3. **Responsive Verification**:
+4. **Responsive Verification**:
    Verify layout integrity on both mobile (375px) and desktop (1200px+) viewports.
+
+---
+
+## Agent skills
+
+### Issue tracker
+
+Issues and specs live in GitHub Issues (`myrson2/Personal-Portfolio`) via the `gh` CLI. See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+Canonical five-role vocabulary, matching label names as-is. See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Single-context: `GLOSSARY.md` and `docs/adr/` at the repo root. See `docs/agents/domain.md`.
 

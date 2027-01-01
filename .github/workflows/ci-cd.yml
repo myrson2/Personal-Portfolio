@@ -33,11 +33,16 @@ jobs:
       - name: Run backend tests
         run: |
           cd backend
-          uv run pytest tests -v
+          uv run python -m pytest tests -v
         env:
           RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
           GITHUB_USERNAME: ${{ secrets.GITHUB_USERNAME }}
           CACHE_TTL_SECONDS: "900"
+
+      - name: Backend syntax check
+        run: |
+          cd backend
+          uv run python -m compileall app tests
 
       # ── Frontend ─────────────────────────────────────────────────
       - name: Set up Node 20

@@ -36,3 +36,9 @@ backend/data/
 
 .vercel
 .env*
+
+# Local workspace artifacts (not part of portfolio app)
+/pyproject.toml
+/uv.lock
+/docs/api-design-report.md
+

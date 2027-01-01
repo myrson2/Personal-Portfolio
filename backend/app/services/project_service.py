@@ -9,14 +9,12 @@ import logging
 import os
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import List, Optional
-
-import httpx
+from typing import Callable, List, Optional
 
 from app.core.cache import get_cached, set_cached
 from app.core.config import settings
+from app.core.github_transport import GitHubTransport
 from app.models.project import ProjectItem, ProjectsResponse
-from app.services.github_service import GITHUB_API, _headers
 
 logger = logging.getLogger(__name__)
 
@@ -25,6 +23,9 @@ FIXTURE_PATH = BACKEND_DIR / "app" / "fixtures" / "projects_fallback.json"
 CACHE_KEY = "projects_list"
 MAX_PROJECTS = 5
 MAX_PAGES = 10
+PROJECTS_TIMEOUT_SECONDS = 5.0
+# Page size for /user/repos; keep response contract unchanged.
+OWNED_REPOS_PER_PAGE = 100
 
 
 def _snapshot_path() -> Path:
@@ -36,25 +37,18 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
-async def _fetch_owned_repos(client: httpx.AsyncClient) -> Optional[List[dict]]:
+async def _fetch_owned_repos(transport: GitHubTransport) -> Optional[List[dict]]:
     """All repos the token owner owns (paginated). None on any upstream failure."""
-    repos: List[dict] = []
-    for page in range(1, MAX_PAGES + 1):
-        res = await client.get(
-            f"{GITHUB_API}/user/repos",
-            params={"affiliation": "owner", "visibility": "all", "per_page": 100, "page": page},
-            headers=_headers(),
-        )
-        if res.status_code != 200:
-            logger.warning("Owned repos fetch page %s -> %s", page, res.status_code)
-            return None
-        data = res.json()
-        if not isinstance(data, list):
-            return None
-        repos.extend(data)
-        if len(data) < 100:
-            break
-    return repos
+    return await transport.get_pages(
+        "/user/repos",
+        params={
+            "affiliation": "owner",
+            "visibility": "all",
+            "per_page": OWNED_REPOS_PER_PAGE,
+            "page": 1,
+        },
+        max_pages=MAX_PAGES,
+    )
 
 
 def select_projects(repos: List[dict], owner: str) -> List[ProjectItem]:
@@ -110,6 +104,13 @@ def _fallback() -> ProjectsResponse:
     return ProjectsResponse(projects=fixture, is_mock=True, source="fixture", cached_at=_now())
 
 
+def _default_transport_factory() -> GitHubTransport:
+    return GitHubTransport(timeout=PROJECTS_TIMEOUT_SECONDS)
+
+
+transport_factory: Callable[[], GitHubTransport] = _default_transport_factory
+
+
 async def get_projects() -> ProjectsResponse:
     cached = get_cached(CACHE_KEY)
     if cached is not None:
@@ -118,12 +119,28 @@ async def get_projects() -> ProjectsResponse:
     response: Optional[ProjectsResponse] = None
     if settings.GITHUB_TOKEN:
         try:
-            async with httpx.AsyncClient(timeout=5.0) as client:
-                repos = await _fetch_owned_repos(client)
+            async with transport_factory() as transport:
+                repos = await _fetch_owned_repos(transport)
             if repos is not None:
                 projects = select_projects(repos, settings.GITHUB_USERNAME)
-                _write_snapshot(projects)
-                response = ProjectsResponse(projects=projects, is_mock=False, source="live", cached_at=_now())
+                owner_login = settings.GITHUB_USERNAME.lower()
+                has_owned_repos = any(
+                    (r.get("owner") or {}).get("login", "").lower() == owner_login for r in repos
+                )
+                # Guard against token/account mismatch: don't overwrite a good snapshot when the
+                # live payload belongs to a different owner. An empty repo list is a legitimate
+                # zero-owned-repo live result and must be treated as live success.
+                owner_mismatch = bool(repos) and not has_owned_repos
+                if owner_mismatch:
+                    logger.warning(
+                        "Live projects fetch returned repos but none matched owner %s; preserving snapshot",
+                        settings.GITHUB_USERNAME,
+                    )
+                else:
+                    _write_snapshot(projects)
+                    response = ProjectsResponse(
+                        projects=projects, is_mock=False, source="live", cached_at=_now()
+                    )
         except Exception:
             logger.exception("Live projects fetch failed")
 

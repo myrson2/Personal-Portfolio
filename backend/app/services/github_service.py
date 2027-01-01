@@ -1,48 +1,37 @@
 import asyncio
 import json
 import logging
-from pathlib import Path
 from datetime import datetime, timezone
-from typing import Optional
+from pathlib import Path
+from typing import Callable, Optional
 
 import httpx
 
-from app.core.config import settings
 from app.core.cache import get_cached, set_cached
+from app.core.config import settings
+from app.core.github_transport import GitHubTransport
 from app.models.github import (
-    GitHubOverviewResponse,
-    GitHubCalendarResponse,
-    CalendarWeek,
     CalendarDay,
+    CalendarWeek,
+    GitHubCalendarResponse,
+    GitHubOverviewResponse,
 )
 
 logger = logging.getLogger(__name__)
 
 FIXTURES_DIR = Path(__file__).resolve().parent.parent / "fixtures"
 GITHUB_API = "https://api.github.com"
+OVERVIEW_TIMEOUT_SECONDS = 6.0
+MAX_REMEMBERED_USERS = 32
 
-
-def _load_fallback_overview(username: str) -> GitHubOverviewResponse:
-    fixture_path = FIXTURES_DIR / "github_overview_fallback.json"
-    with open(fixture_path, "r", encoding="utf-8") as f:
-        data = json.load(f)
-    data["username"] = username
-    data["is_mock"] = True
-    data["cached_at"] = datetime.now(timezone.utc).isoformat()
-    return GitHubOverviewResponse(**data)
-
-
-def _load_fallback_calendar(username: str) -> GitHubCalendarResponse:
-    fixture_path = FIXTURES_DIR / "github_calendar_fallback.json"
-    with open(fixture_path, "r", encoding="utf-8") as f:
-        data = json.load(f)
-    data["username"] = username
-    data["is_mock"] = True
-    data["cached_at"] = datetime.now(timezone.utc).isoformat()
-    return GitHubCalendarResponse(**data)
+ANNUAL_COMMITS_QUERY = (
+    "query($login: String!) { user(login: $login) "
+    "{ contributionsCollection { totalCommitContributions } } }"
+)
 
 
 def _headers() -> dict:
+    """Shared GitHub REST/GraphQL headers (also used by project_service)."""
     headers = {
         "Accept": "application/vnd.github.v3+json",
         "User-Agent": "Personal-Portfolio-Proxy",
@@ -52,201 +41,242 @@ def _headers() -> dict:
     return headers
 
 
-async def _fetch_user(client: httpx.AsyncClient, username: str, headers: dict) -> Optional[dict]:
-    """Fetch public user profile information via REST."""
-    res = await client.get(f"{GITHUB_API}/users/{username}", headers=headers)
-    if res.status_code != 200:
-        logger.warning("GitHub user fetch %s -> %s", username, res.status_code)
-        return None
-    data = res.json()
-    if not isinstance(data, dict):
-        return None
-    return data
+def _is_valid_count(value) -> bool:
+    """Strict non-boolean integer check for GitHub counts."""
+    return isinstance(value, int) and not isinstance(value, bool)
 
 
-async def _fetch_annual_commits(client: httpx.AsyncClient, username: str, headers: dict) -> Optional[int]:
-    """Fetch rolling 365-day commit contributions authored by the user via GraphQL."""
-    query = """
-    query($login: String!) {
-      user(login: $login) {
-        contributionsCollection {
-          totalCommitContributions
+async def _fetch_user(transport: GitHubTransport, username: str) -> Optional[dict]:
+    """Fetch GET /users/{username}; return the user dict or None on any failure."""
+    try:
+        res = await transport.get(f"/users/{username}")
+        if res.status_code != 200:
+            logger.warning(
+                "GitHub user profile fetch for %s failed with status %s",
+                username,
+                res.status_code,
+            )
+            return None
+        if not isinstance(res.data, dict):
+            logger.warning("GitHub user profile payload for %s is not an object", username)
+            return None
+        return res.data
+    except Exception as exc:
+        logger.warning("GitHub user profile fetch failed for %s: %s", username, exc)
+        return None
+
+
+async def _fetch_annual_commits(transport: GitHubTransport, username: str) -> Optional[int]:
+    """Fetch rolling 365-day totalCommitContributions via GraphQL; None on failure."""
+    try:
+        res = await transport.post_graphql(ANNUAL_COMMITS_QUERY, {"login": username})
+        if res.status_code != 200:
+            logger.warning(
+                "GitHub GraphQL commits fetch for %s failed with status %s",
+                username,
+                res.status_code,
+            )
+            return None
+        body = res.data
+        if not isinstance(body, dict) or body.get("errors"):
+            logger.warning("GitHub GraphQL commits fetch for %s returned errors", username)
+            return None
+        data = body.get("data")
+        if not isinstance(data, dict):
+            return None
+        user = data.get("user")
+        if not isinstance(user, dict):
+            return None
+        collection = user.get("contributionsCollection")
+        if not isinstance(collection, dict):
+            return None
+        total = collection.get("totalCommitContributions")
+        return total if _is_valid_count(total) else None
+    except Exception as exc:
+        logger.warning("GitHub GraphQL commits fetch failed for %s: %s", username, exc)
+        return None
+
+
+CALENDAR_QUERY = """
+query($login: String!) {
+  user(login: $login) {
+    contributionsCollection {
+      contributionCalendar {
+        totalContributions
+        weeks {
+          contributionDays {
+            date
+            contributionCount
+            contributionLevel
+          }
         }
       }
     }
-    """
-    res = await client.post(
-        f"{GITHUB_API}/graphql",
-        json={"query": query, "variables": {"login": username}},
-        headers=headers,
-    )
-    if res.status_code != 200:
-        logger.warning("GraphQL annual commits fetch %s -> %s", username, res.status_code)
-        return None
-    body = res.json()
-    if not isinstance(body, dict) or body.get("errors"):
-        logger.warning("GraphQL annual commits returned errors or non-dict for %s", username)
-        return None
-    try:
-        count = (
-            body.get("data", {})
-            .get("user", {})
-            .get("contributionsCollection", {})
-            .get("totalCommitContributions")
-        )
-        if isinstance(count, int) and not isinstance(count, bool):
-            return count
-        return None
-    except Exception:
-        logger.exception("Error extracting totalCommitContributions for %s", username)
-        return None
+  }
+}
+"""
+
+CONTRIBUTION_LEVELS = {
+    "NONE": 0,
+    "FIRST_QUARTILE": 1,
+    "SECOND_QUARTILE": 2,
+    "THIRD_QUARTILE": 3,
+    "FOURTH_QUARTILE": 4,
+}
+
+
+def _load_fallback_overview(username: str) -> GitHubOverviewResponse:
+    with open(FIXTURES_DIR / "github_overview_fallback.json", "r", encoding="utf-8") as f:
+        data = json.load(f)
+    data["username"] = username
+    data["is_mock"] = True
+    data["cached_at"] = datetime.now(timezone.utc).isoformat()
+    return GitHubOverviewResponse(**data)
+
+
+def _load_fallback_calendar(username: str) -> GitHubCalendarResponse:
+    with open(FIXTURES_DIR / "github_calendar_fallback.json", "r", encoding="utf-8") as f:
+        data = json.load(f)
+    data["username"] = username
+    data["is_mock"] = True
+    data["cached_at"] = datetime.now(timezone.utc).isoformat()
+    return GitHubCalendarResponse(**data)
 
 
 class GitHubService:
+    def __init__(self, transport_factory: Callable[[], GitHubTransport] = GitHubTransport):
+        self._transport_factory = transport_factory
+        self._last_good_calendar: dict[str, GitHubCalendarResponse] = {}
+
     @staticmethod
-    async def get_overview(username: str) -> GitHubOverviewResponse:
+    def _remember(store: dict, username: str, response) -> None:
+        store.pop(username, None)
+        store[username] = response
+        while len(store) > MAX_REMEMBERED_USERS:
+            store.pop(next(iter(store)))
+
+    @staticmethod
+    def _sample_response(store: dict, username: str, fallback_loader):
+        last_good = store.get(username)
+        if last_good is not None:
+            return last_good.model_copy(
+                update={
+                    "is_mock": True,
+                    "cached_at": datetime.now(timezone.utc).isoformat(),
+                }
+            )
+        return fallback_loader(username)
+
+    def _sample_calendar(self, username: str) -> GitHubCalendarResponse:
+        return self._sample_response(
+            self._last_good_calendar, username, _load_fallback_calendar
+        )
+
+    async def get_overview(self, username: str) -> GitHubOverviewResponse:
         cache_key = f"overview_{username}"
         cached = get_cached(cache_key)
-        if cached:
+        if cached is not None:
             return cached
 
-        # If no token is configured, immediately return deterministic fallback
         if not settings.GITHUB_TOKEN:
             fallback = _load_fallback_overview(username)
             set_cached(cache_key, fallback)
             return fallback
 
-        headers = _headers()
-
+        user = None
+        annual_commits = None
         try:
-            async with httpx.AsyncClient(timeout=6.0) as client:
+            # ADR-0001: one httpx.AsyncClient(timeout=6.0) per uncached overview fetch;
+            # both calls run concurrently and results are merged atomically.
+            async with httpx.AsyncClient(timeout=OVERVIEW_TIMEOUT_SECONDS) as client:
+                transport = GitHubTransport(client=client, timeout=OVERVIEW_TIMEOUT_SECONDS)
                 user, annual_commits = await asyncio.gather(
-                    _fetch_user(client, username, headers),
-                    _fetch_annual_commits(client, username, headers),
+                    _fetch_user(transport, username),
+                    _fetch_annual_commits(transport, username),
                 )
-
-                if (
-                    user is not None
-                    and isinstance(user.get("public_repos"), int)
-                    and not isinstance(user.get("public_repos"), bool)
-                    and annual_commits is not None
-                ):
-                    response = GitHubOverviewResponse(
-                        username=user.get("login", username),
-                        name=user.get("name", "Jose Myrson O. Beros"),
-                        bio=user.get("bio", "Full-stack engineer building AI systems and scalable web applications."),
-                        avatar_url=user.get("avatar_url"),
-                        html_url=user.get("html_url"),
-                        total_repos=user["public_repos"],
-                        total_commits=annual_commits,
-                        followers=user.get("followers", 18),
-                        following=user.get("following", 24),
-                        status="Online",
-                        is_mock=False,
-                        cached_at=datetime.now(timezone.utc).isoformat(),
-                    )
-                    set_cached(cache_key, response)
-                    return response
-
-                logger.warning(
-                    "Overview partial failure for %s (user=%s, commits=%s), serving fallback",
-                    username,
-                    user is not None,
-                    annual_commits is not None,
-                )
-                fallback = _load_fallback_overview(username)
-                set_cached(cache_key, fallback)
-                return fallback
         except Exception:
             logger.exception("Overview fetch failed for %s", username)
+
+        public_repos = user.get("public_repos") if user is not None else None
+        if user is None or annual_commits is None or not _is_valid_count(public_repos):
+            logger.warning(
+                "Overview upstream telemetry incomplete for %s; serving fallback fixture",
+                username,
+            )
             fallback = _load_fallback_overview(username)
             set_cached(cache_key, fallback)
             return fallback
 
-    @staticmethod
-    async def get_calendar(username: str) -> GitHubCalendarResponse:
+        response = GitHubOverviewResponse(
+            username=user.get("login") or username,
+            name=user.get("name"),
+            bio=user.get("bio"),
+            avatar_url=user.get("avatar_url"),
+            html_url=user.get("html_url") or f"https://github.com/{username}",
+            total_repos=public_repos,
+            total_commits=annual_commits,
+            followers=user.get("followers") if _is_valid_count(user.get("followers")) else 0,
+            following=user.get("following") if _is_valid_count(user.get("following")) else 0,
+            status="Online",
+            is_mock=False,
+            cached_at=datetime.now(timezone.utc).isoformat(),
+        )
+        set_cached(cache_key, response)
+        return response
+
+    async def get_calendar(self, username: str) -> GitHubCalendarResponse:
         cache_key = f"calendar_{username}"
         cached = get_cached(cache_key)
         if cached:
             return cached
 
-        # If no token is configured, use fallback fixture
         if not settings.GITHUB_TOKEN:
             fallback = _load_fallback_calendar(username)
             set_cached(cache_key, fallback)
             return fallback
 
-        graphql_query = """
-        query($login: String!) {
-          user(login: $login) {
-            contributionsCollection {
-              contributionCalendar {
-                totalContributions
-                weeks {
-                  contributionDays {
-                    date
-                    contributionCount
-                    contributionLevel
-                  }
-                }
-              }
-            }
-          }
-        }
-        """
-
-        headers = _headers()
-
         try:
-            async with httpx.AsyncClient(timeout=6.0) as client:
-                res = await client.post(
-                    "https://api.github.com/graphql",
-                    json={"query": graphql_query, "variables": {"login": username}},
-                    headers=headers,
+            async with self._transport_factory() as transport:
+                res = await transport.post_graphql(CALENDAR_QUERY, {"login": username})
+            if res.status_code == 200 and isinstance(res.data, dict):
+                cal_data = (
+                    (res.data.get("data") or {})
+                    .get("user", {})
+                    .get("contributionsCollection", {})
+                    .get("contributionCalendar", {})
                 )
-                if res.status_code == 200:
-                    body = res.json()
-                    cal_data = (
-                        body.get("data", {})
-                        .get("user", {})
-                        .get("contributionsCollection", {})
-                        .get("contributionCalendar", {})
-                    )
-                    if cal_data:
-                        raw_weeks = cal_data.get("weeks", [])
-                        level_map = {
-                            "NONE": 0,
-                            "FIRST_QUARTILE": 1,
-                            "SECOND_QUARTILE": 2,
-                            "THIRD_QUARTILE": 3,
-                            "FOURTH_QUARTILE": 4,
-                        }
-                        weeks = []
-                        for rw in raw_weeks:
-                            days = []
-                            for rd in rw.get("contributionDays", []):
-                                days.append(CalendarDay(
-                                    date=rd.get("date", ""),
-                                    count=rd.get("contributionCount", 0),
-                                    level=level_map.get(rd.get("contributionLevel", "NONE"), 0),
-                                ))
-                            weeks.append(CalendarWeek(days=days))
-
-                        calendar_res = GitHubCalendarResponse(
-                            username=username,
-                            total_contributions=cal_data.get("totalContributions", 0),
-                            weeks=weeks,
-                            is_mock=False,
-                            cached_at=datetime.now(timezone.utc).isoformat(),
+                if cal_data:
+                    weeks = [
+                        CalendarWeek(
+                            days=[
+                                CalendarDay(
+                                    date=day.get("date", ""),
+                                    count=day.get("contributionCount", 0),
+                                    level=CONTRIBUTION_LEVELS.get(
+                                        day.get("contributionLevel", "NONE"), 0
+                                    ),
+                                )
+                                for day in week.get("contributionDays", [])
+                            ]
                         )
-                        set_cached(cache_key, calendar_res)
-                        return calendar_res
-
-            fallback = _load_fallback_calendar(username)
-            set_cached(cache_key, fallback)
-            return fallback
+                        for week in cal_data.get("weeks", [])
+                    ]
+                    response = GitHubCalendarResponse(
+                        username=username,
+                        total_contributions=cal_data.get("totalContributions", 0),
+                        weeks=weeks,
+                        is_mock=False,
+                        cached_at=datetime.now(timezone.utc).isoformat(),
+                    )
+                    set_cached(cache_key, response)
+                    self._remember(self._last_good_calendar, username, response)
+                    return response
         except Exception:
             logger.exception("Calendar fetch failed for %s", username)
-            fallback = _load_fallback_calendar(username)
-            set_cached(cache_key, fallback)
-            return fallback
+
+        fallback = self._sample_calendar(username)
+        set_cached(cache_key, fallback)
+        return fallback
+
+
+github_service = GitHubService()

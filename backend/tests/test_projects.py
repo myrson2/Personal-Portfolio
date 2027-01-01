@@ -52,6 +52,9 @@ def mock_github(monkeypatch, handler):
     )
     return fake_client
 
+def mock_github(monkeypatch, handler):
+    transport = httpx.MockTransport(handler)
+    real = httpx.AsyncClient
 
 def test_no_token_without_snapshot_returns_empty_fixture():
     res = client.get("/api/projects")
